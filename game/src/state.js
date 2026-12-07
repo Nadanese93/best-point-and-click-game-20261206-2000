@@ -1,66 +1,74 @@
-// state.js — one job: the whole mutable game state, and the only way to reset it.
-// Every flag the NPCs remember and every puzzle step lives here, so a restart is
-// one call and can never leave a stale flag behind.
+// state.js — the game's memory. One job: hold everything that changes as
+// Mara plays, and nothing else. A fresh game is createInitialState(); a
+// restart is resetState() on the same object shape.
 
 export function createInitialState() {
   return {
-    // Where Mara stands, and where she is walking to (null = standing still).
-    maraX: 210,
+    // Where Mara stands on the beach, and where she is walking to.
+    maraX: 215,
     maraY: 560,
     walkTargetX: null,
-    facing: 1, // 1 = right, -1 = left
+    walkTargetY: null,
+    // The hotspot she is walking towards; activated the moment she arrives.
+    pendingHotspot: null,
+    walking: false,
+    facing: 1,
     walkBob: 0,
-
-    // Puzzle chain, in story order. Each flag is set exactly once, by puzzles.js.
-    chestOpened: false,
-    hasBrassKey: false,
-    doorUnlocked: false,
-    clockWound: false,
-    sailorRemembers: false, // letter shown: the sailor remembers Mara's uncle
-    hasLanternOil: false,
-    lampOiled: false,
-    lampLit: false,
-    ferryComing: false,
-    radioHeard: false,
-
-    // Inventory: the letter and the matches are Mara's from the start.
+    // What Mara carries. She starts with Tomas's letter and a box of matches.
     inventory: [
-      { id: 'letter', name: 'Last letter', blurb: "Uncle Tomas's last letter, sealed with wax." },
-      { id: 'matches', name: 'Matches', blurb: 'A dry box of matches from the boat.' },
+      { id: 'letter', name: 'Letter', blurb: "Tomas's last letter — unsent, sea-stained." },
+      { id: 'matches', name: 'Matches', blurb: 'A box of matches, dry against all odds.' },
     ],
-    selectedItem: null, // inventory id, or null when nothing is selected
-
-    // Dialogue queue: [{ speaker, text }]; empty means no dialogue box is open.
-    dialogue: [],
-    dialogueSpeaker: '',
-
-    // Win / end state.
-    won: false,
-    winShown: false,
-    startedAt: Date.now(),
-    clicks: 0,
-    moves: 0,
-
-    // Hover + keyboard focus, for the cursor and the tooltip.
-    hoverHotspot: null,
-    focusIndex: -1,
-    toast: '', // one-line feedback shown under the scene, e.g. "Locked."
+    selectedId: null,
+    // The puzzle chain, one flag per solved link.
+    flags: {
+      chestOpen: false,
+      hasKey: false,
+      doorOpen: false,
+      clockWound: false,
+      letterShown: false,
+      hasOil: false,
+      lampOiled: false,
+      lampLit: false,
+      radioCalled: false,
+      ferryHere: false,
+      won: false,
+    },
+    // Dialogue on screen: { speaker, lines, index } or null.
+    dialogue: null,
+    // A short toast line under the scene ("The chest is locked." and friends).
+    toast: '',
     toastUntil: 0,
+    // Hovered / keyboard-focused hotspot id, for the glow and the cursor.
+    hoverId: null,
+    focusId: null,
+    // Score-keeping for the win panel.
+    clicks: 0,
+    walks: 0,
+    startedAt: Date.now(),
+    wonAt: null,
   };
 }
 
-// Reset every flag by building a fresh state object; the caller swaps it in.
-export function resetState() {
-  return createInitialState();
+// Put a live state back to the start of the story, keeping the object itself.
+export function resetState(state) {
+  const fresh = createInitialState();
+  for (const key of Object.keys(fresh)) state[key] = fresh[key];
+  return state;
 }
 
-// Progress summary the NPCs use to remember what Mara has done.
+// Which chapter of the story are we in? The scene re-reads itself through
+// this: the gull, the sailor, the radio and the boat all answer differently
+// as the number climbs.
 export function progressStage(state) {
-  if (state.lampLit) return 'lit';
-  if (state.lampOiled) return 'oiled';
-  if (state.clockWound) return 'wound';
-  if (state.doorUnlocked) return 'door';
-  if (state.hasBrassKey) return 'key';
-  if (state.chestOpened) return 'chest';
-  return 'arrived';
+  const f = state.flags;
+  if (f.won) return 8;
+  if (f.radioCalled) return 7;
+  if (f.lampLit) return 6;
+  if (f.lampOiled) return 5;
+  if (f.hasOil) return 4;
+  if (f.clockWound) return 3;
+  if (f.doorOpen) return 2;
+  if (f.hasKey) return 1;
+  return 0;
 }

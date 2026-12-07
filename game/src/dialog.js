@@ -1,108 +1,83 @@
-// dialog.js — one job: everything anyone says. The gull and the sailor remember
-// what Mara has done: every line is picked from the current progress stage, so
-// talking to them twice is never the same conversation twice.
+// dialog.js — every spoken line in the game. One job: given the story so
+// far, say what a speaker says next. The gull, the sailor, the radio and the
+// boat all remember what Mara has already done.
 
 import { progressStage } from './state.js';
 
+// Open a dialogue box: speaker name plus the lines to step through.
 export function openDialogue(state, speaker, lines) {
-  state.dialogue = lines.map((text) => ({ speaker, text }));
-  state.dialogueSpeaker = speaker;
+  state.dialogue = { speaker, lines, index: 0 };
 }
 
+// Step to the next line; returns true while there is more to say.
 export function advanceDialogue(state) {
-  if (state.dialogue.length > 0) state.dialogue.shift();
-  if (state.dialogue.length === 0) state.dialogueSpeaker = '';
+  if (!state.dialogue) return false;
+  state.dialogue.index += 1;
+  if (state.dialogue.index >= state.dialogue.lines.length) {
+    state.dialogue = null;
+    return false;
+  }
+  return true;
 }
 
 export function currentLine(state) {
-  return state.dialogue.length > 0 ? state.dialogue[0] : null;
+  if (!state.dialogue) return null;
+  return { speaker: state.dialogue.speaker, text: state.dialogue.lines[state.dialogue.index] };
 }
 
-// The gull's lines, by how far Mara has got. It saw everything from the signpost.
+// The gull on the GULL ROCK sign: the game's greeter, and its memory.
+// It knows Tomas went quiet, and it notices every step Mara takes.
 export function gullLines(state) {
   const stage = progressStage(state);
-  if (stage === 'lit') {
-    return [
-      'The gull puffs its chest. "Told you the light would bring them. I never miss a boat."',
-      '"Your uncle used to feed me the crusts. You can have my perch any evening, keeper."',
-    ];
-  }
-  if (stage === 'oiled' || stage === 'wound') {
-    return [
-      '"The clock ticks again — I can hear it from my post. Now the lamp, keeper. Oil, then fire."',
-      '"The sailor has the oil, if you show him what you carry. He forgets nothing about Tomas."',
-    ];
-  }
-  if (stage === 'door') {
-    return [
-      '"The door is open! Inside, the clock stopped at dusk. Wind it, and the tower wakes."',
-      '"Mind the lamp, though. A dry lamp is just a pretty window."',
-    ];
-  }
-  if (stage === 'key' || stage === 'chest') {
-    return [
-      '"A brass key! The tide gives back what it takes, if you ask nicely. That opens the tower door."',
-      '"Careful with the door — it sticks. Tomas always kicked it twice, like this. Caw."',
-    ];
-  }
+  if (stage >= 6) return ['Caw! The light is back, keeper. Even the fish are looking up.'];
+  if (stage >= 3) return ['Caw! The tower is humming again. Tomas would have liked that sound.'];
+  if (stage >= 1) return ['Caw! A brass key, shining. The tower door has waited years for it.'];
   return [
-    '"Caw! A visitor at dusk — the first since Tomas went quiet. You must be the niece."',
-    '"Three things sleep on this island: a chest in the tide pool, a clock in the tower, and a lamp with no oil. Wake them in order, keeper."',
+    'Caw! A visitor at dusk — the first since Tomas went quiet.',
+    'You must be the niece. The letter in your pack says so. He talked about you every evening.',
   ];
 }
 
-// The sailor's lines. Showing him the letter flips sailorRemembers on, and his
-// words — and what he hands over — change for the rest of the game.
-export function sailorLines(state) {
-  if (state.lampLit) {
-    return [
-      'The sailor stands, shading his eyes. "There she is — the ferry, right on the beam."',
-      '"Tomas would be proud, Mara. You kept the light. That is the whole job, and you did it."',
-    ];
-  }
-  if (state.sailorRemembers) {
-    if (state.hasLanternOil) {
-      return [
-        '"The oil is in your pack, girl. Pour it slow, and mind the wick. The lamp drinks deep."',
-        '"I mended Tomas\'s nets forty years. He always said: a keeper lights the lamp for strangers she will never meet."',
-      ];
-    }
-    return [
-      '"The letter — Tomas wrote that the week before the storm. He talked about you every evening."',
-      '"Take my lantern oil. It is yours now. The lamp has been dry too long."',
-    ];
-  }
-  return [
-    '"Evening, miss. You look like Tomas around the eyes. What brings you to his rock?"',
-    '"If you carry anything of his, show me. I knew that man better than my own brother."',
-  ];
-}
-
+// The old sailor by the cottage: the story's heart. He only trusts Mara
+// once she shows him Tomas's letter — then he hands over the lantern oil.
 export function sailorIntroLine(state) {
-  return state.sailorRemembers
-    ? 'The sailor nods, already smiling. "Still here, keeper."'
-    : 'The sailor looks up from his net, squinting at you.';
+  if (state.flags.letterShown) {
+    return 'The letter — Tomas wrote that the week before the storm. He talked about you every evening.';
+  }
+  return 'Tomas? Aye, I knew him. Forty years he kept that light, and then the sea took his voice, not his lamp.';
 }
 
-export function radioLines(state) {
-  if (state.lampLit) {
+export function sailorLines(state) {
+  if (state.flags.letterShown) {
     return [
-      'The radio crackles alive: "...ferry Marisol to Gull Rock, we see your light. Ten minutes out. Over."',
-      'You did it. The letter will reach the mainland tonight.',
+      'The letter — Tomas wrote that the week before the storm. He talked about you every evening.',
+      'Take my oil, keeper. A lamp that has been dry too long deserves one last burning.',
     ];
   }
-  if (state.radioHeard) {
-    return ['Only static. The shipping forecast repeats: dusk, rising tide, ferry at first light.'];
-  }
   return [
-    'The radio hisses. "...ferry Marisol... first light... Gull Rock..." Then static.',
-    'The ferry comes at first light — but only if it can see the lamp.',
+    'Tomas? Aye, I knew him. Forty years he kept that light, and then the sea took his voice, not his lamp.',
+    'If you carry proof you are his blood, show it to me. A stranger I will not help — a niece I will.',
   ];
 }
 
-export function boatLines() {
-  return [
-    'Your rowboat, paint peeling, rope still wet. You rowed here at dusk, the way Tomas taught you.',
-    'The tide is turning. You cannot row home in the dark — the lamp has to burn first.',
-  ];
+// The cottage radio: silent until the lamp burns, then the ferry answers.
+export function radioLines(state) {
+  if (state.flags.lampLit) {
+    return [
+      '...Marisol to Gull Rock, Marisol to Gull Rock. We see your light, keeper. Ten minutes out.',
+      'The letter will reach the mainland tonight. Tomas kept the light. Now, so do you.',
+    ];
+  }
+  return ['Static. The ferry only answers a light it can see — and the lamp has been dark for years.'];
+}
+
+// The rowboat at the dock: a hint-giver, never a puzzle solution.
+export function boatLines(state) {
+  const stage = progressStage(state);
+  if (stage >= 7) return ['The ferry Marisol is coming in. Your rowboat can rest — the letter sails tonight.'];
+  if (stage >= 6) return ['The lamp burns! Now the radio, keeper — call the ferry home.'];
+  if (stage >= 4) return ['The sailor gave you oil. The lamp room is thirsty — take it up the tower.'];
+  if (stage >= 2) return ['The tower door stands open. Something inside still ticks — wind it, and the tower will wake.'];
+  if (stage >= 1) return ['A brass key! The lighthouse door has waited years for it.'];
+  return ['An old rowboat, beached and patient. The tide-pool chest glints — something in it wants finding.'];
 }

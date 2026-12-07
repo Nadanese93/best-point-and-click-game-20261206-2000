@@ -1,16 +1,15 @@
-// render.js — one job: paint the island. Every pixel on screen comes from this
-// file: the sunset sky, the sea, the lighthouse, the cottage, the people, the
-// hotspot markers, the dialogue box and the win overlay. No image files are
-// loaded; the scene is drawn fresh every frame from the same seeded strokes,
-// so a screenshot is always a render of this code.
+// render.js — the painter. One job: draw Gull Rock at dusk on the canvas,
+// one painted layer at a time, and the dialogue box, hotspots and win panel
+// on top. Everything is canvas shapes; there are no image files.
 
-import { CANVAS_W, CANVAS_H, PALETTE, HOVER_GLOW_MS } from './config.js';
-import { SCENERY, visibleHotspots } from './world.js';
+import { CANVAS_W, CANVAS_H, PALETTE } from './config.js';
+import { visibleHotspots } from './world.js';
 import { drawInventoryStrip } from './inventory.js';
 import { currentLine } from './dialog.js';
+import { elapsedText } from './puzzles.js';
 
-// Deterministic dabs: the same seed paints the same strokes every run.
-function mulberry32(seed) {
+// A tiny seeded random so the stars and waves look the same every run.
+export function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
     a |= 0;
@@ -21,770 +20,620 @@ function mulberry32(seed) {
   };
 }
 
-function paintSky(ctx, now) {
-  const g = ctx.createLinearGradient(0, 0, 0, 320);
-  g.addColorStop(0, PALETTE.skyTop);
-  g.addColorStop(0.55, PALETTE.skyMid);
-  g.addColorStop(1, PALETTE.skyLow);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, CANVAS_W, 330);
-
-  // Low sun, half-sunk into the horizon haze.
-  const sun = SCENERY.sun;
-  const halo = ctx.createRadialGradient(sun.x, sun.y, 8, sun.x, sun.y, 150);
-  halo.addColorStop(0, 'rgba(255, 217, 138, 0.95)');
-  halo.addColorStop(0.4, 'rgba(255, 158, 94, 0.55)');
-  halo.addColorStop(1, 'rgba(255, 158, 94, 0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(sun.x - 160, sun.y - 160, 320, 320);
-  ctx.fillStyle = PALETTE.sunCore;
+function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
-  ctx.arc(sun.x, sun.y, sun.r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(242, 163, 94, 0.8)';
-  ctx.fillRect(sun.x - sun.r, sun.y + 18, sun.r * 2, 10);
-
-  // Painterly cloud strokes, drifting slowly.
-  const rnd = mulberry32(20261206);
-  ctx.save();
-  for (let i = 0; i < 26; i++) {
-    const cx = rnd() * CANVAS_W;
-    const cy = 30 + rnd() * 180;
-    const w = 60 + rnd() * 130;
-    const drift = ((now / 24000 + rnd()) % 1) * 40 - 20;
-    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255, 190, 140, 0.20)' : 'rgba(90, 70, 110, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(cx + drift, cy, w, 7 + rnd() * 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-function paintSea(ctx, now) {
-  const g = ctx.createLinearGradient(0, 300, 0, 560);
-  g.addColorStop(0, PALETTE.seaShallow);
-  g.addColorStop(1, PALETTE.seaDeep);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 300, CANVAS_W, 260);
-
-  // Sun path: glittering strokes on the water, under the low sun.
-  const rnd = mulberry32(77);
-  for (let i = 0; i < 46; i++) {
-    const y = 310 + rnd() * 210;
-    const w = 24 + rnd() * 90;
-    const x = 420 + (rnd() - 0.5) * (60 + (y - 300) * 1.6);
-    const a = 0.10 + rnd() * 0.22;
-    ctx.fillStyle = `rgba(255, 201, 120, ${a})`;
-    ctx.fillRect(x - w / 2, y, w, 2.5);
-  }
-  // Slow wave lines.
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-  ctx.lineWidth = 2;
-  for (let r = 0; r < 7; r++) {
-    const y = 330 + r * 32;
-    ctx.beginPath();
-    for (let x = 0; x <= CANVAS_W; x += 16) {
-      const yy = y + Math.sin(x / 90 + now / 1400 + r * 1.7) * 4;
-      if (x === 0) ctx.moveTo(x, yy);
-      else ctx.lineTo(x, yy);
-    }
-    ctx.stroke();
-  }
-}
-
-function paintGround(ctx) {
-  // The island: sand and grass headland from the left, rocks on the right.
-  const g = ctx.createLinearGradient(0, 520, 0, 640);
-  g.addColorStop(0, '#8a7a52');
-  g.addColorStop(0.35, PALETTE.sand);
-  g.addColorStop(1, '#7a5f43');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(0, 560);
-  ctx.quadraticCurveTo(320, 520, 640, 545);
-  ctx.quadraticCurveTo(980, 570, 1280, 540);
-  ctx.lineTo(1280, 640);
-  ctx.lineTo(0, 640);
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
-  ctx.fill();
-
-  // Grass tufts on the headland.
-  const rnd = mulberry32(913);
-  ctx.strokeStyle = PALETTE.grass;
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 60; i++) {
-    const x = rnd() * 1280;
-    const y = 532 + rnd() * 60;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x - 3, y - 8 - rnd() * 6);
-    ctx.moveTo(x + 3, y);
-    ctx.lineTo(x + 5, y - 7 - rnd() * 6);
-    ctx.stroke();
-  }
-
-  // Rocks and the tide pool on the right.
-  ctx.fillStyle = PALETTE.rockDark;
-  ctx.beginPath();
-  ctx.ellipse(1090, 585, 130, 48, 0, Math.PI, 0);
-  ctx.fill();
-  ctx.fillStyle = PALETTE.rockLight;
-  ctx.beginPath();
-  ctx.ellipse(1050, 568, 46, 26, -0.3, 0, Math.PI * 2);
-  ctx.ellipse(1140, 572, 38, 22, 0.25, 0, Math.PI * 2);
-  ctx.fill();
-  // Tide pool: still water catching the sky.
-  ctx.fillStyle = '#7fa8b0';
-  ctx.beginPath();
-  ctx.ellipse(1075, 596, 62, 14, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 217, 138, 0.5)';
-  ctx.beginPath();
-  ctx.ellipse(1062, 593, 26, 4, 0, 0, Math.PI * 2);
-  ctx.fill();
 }
 
-function paintLighthouse(ctx, state) {
-  const t = SCENERY.tower;
-  // Tower body, slightly tapered, with red bands.
-  ctx.fillStyle = PALETTE.towerWhite;
-  ctx.beginPath();
-  ctx.moveTo(t.x + 12, t.y + t.h);
-  ctx.lineTo(t.x + 22, t.y);
-  ctx.lineTo(t.x + t.w - 22, t.y);
-  ctx.lineTo(t.x + t.w - 12, t.y + t.h);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = PALETTE.towerBand;
-  ctx.fillRect(t.x + 15, t.y + 92, t.w - 30, 34);
-  ctx.fillRect(t.x + 13, t.y + 218, t.w - 26, 34);
-  // Shading on the tower's dusk side.
-  ctx.fillStyle = 'rgba(90, 60, 90, 0.25)';
-  ctx.beginPath();
-  ctx.moveTo(t.x + t.w - 40, t.y);
-  ctx.lineTo(t.x + t.w - 22, t.y);
-  ctx.lineTo(t.x + t.w - 12, t.y + t.h);
-  ctx.lineTo(t.x + t.w - 34, t.y + t.h);
-  ctx.closePath();
-  ctx.fill();
-
-  // Lamp room: glass, glowing when lit. Its base meets the tower top exactly.
-  const lx = t.x + 8;
-  const ly = t.y - 62;
-  ctx.fillStyle = PALETTE.towerTop;
-  ctx.fillRect(lx - 6, ly - 14, t.w + 4, 16);
-  ctx.fillStyle = state.lampLit ? '#fff3c0' : '#3a3f55';
-  ctx.fillRect(lx, ly, t.w - 8, 62);
-  ctx.strokeStyle = '#1c1626';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= 4; i++) {
-    ctx.beginPath();
-    ctx.moveTo(lx + (i * (t.w - 8)) / 4, ly);
-    ctx.lineTo(lx + (i * (t.w - 8)) / 4, ly + 62);
-    ctx.stroke();
-  }
-  ctx.fillStyle = PALETTE.towerTop;
-  ctx.beginPath();
-  ctx.moveTo(lx - 10, ly - 14);
-  ctx.lineTo(lx + (t.w - 8) / 2, ly - 44);
-  ctx.lineTo(lx + t.w + 2, ly - 14);
-  ctx.closePath();
-  ctx.fill();
-  if (state.lampLit) {
-    const glow = ctx.createRadialGradient(625, ly + 30, 6, 625, ly + 30, 120);
-    glow.addColorStop(0, 'rgba(255, 240, 180, 0.9)');
-    glow.addColorStop(1, 'rgba(255, 240, 180, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(505, ly - 90, 240, 240);
-  }
-
-  // The beam, sweeping the sea once the lamp burns.
-  if (state.lampLit) {
-    const sweep = Math.sin(Date.now() / 2600) * 0.5;
-    ctx.save();
-    ctx.translate(625, ly + 30);
-    ctx.rotate(0.12 + sweep * 0.25);
-    const beam = ctx.createLinearGradient(0, 0, 1280, 0);
-    beam.addColorStop(0, 'rgba(255, 240, 180, 0.55)');
-    beam.addColorStop(1, 'rgba(255, 240, 180, 0)');
-    ctx.fillStyle = beam;
-    ctx.beginPath();
-    ctx.moveTo(0, -14);
-    ctx.lineTo(1280, -90);
-    ctx.lineTo(1280, 60);
-    ctx.lineTo(0, 14);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Door: arched oak, open once unlocked — the clock shows inside.
-  const dx = t.x + 26;
-  const dy = t.y + t.h - 96;
-  if (state.doorUnlocked) {
-    ctx.fillStyle = '#1c1420';
-    ctx.beginPath();
-    ctx.moveTo(dx, dy + 96);
-    ctx.lineTo(dx, dy + 28);
-    ctx.arc(dx + 38, dy + 28, 38, Math.PI, 0);
-    ctx.lineTo(dx + 76, dy + 96);
-    ctx.closePath();
-    ctx.fill();
-    // The tower clock, ticking inside the doorway, hung high so it stays
-    // visible above the dialogue box.
-    ctx.fillStyle = '#f3e6c8';
-    ctx.beginPath();
-    ctx.arc(dx + 38, dy + 30, 17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#2f2a33';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    const tick = state.clockWound ? Date.now() / 1000 : 5.9;
-    ctx.beginPath();
-    ctx.moveTo(dx + 38, dy + 30);
-    ctx.lineTo(dx + 38 + Math.cos(tick - 1.2) * 11, dy + 30 + Math.sin(tick - 1.2) * 11);
-    ctx.moveTo(dx + 38, dy + 30);
-    ctx.lineTo(dx + 38 + Math.cos(tick + 2.4) * 8, dy + 30 + Math.sin(tick + 2.4) * 8);
-    ctx.stroke();
-    // Open door leaf, swung out to the left.
-    ctx.fillStyle = PALETTE.woodDark;
-    ctx.beginPath();
-    ctx.moveTo(dx, dy + 96);
-    ctx.lineTo(dx - 26, dy + 88);
-    ctx.lineTo(dx - 26, dy + 8);
-    ctx.lineTo(dx, dy + 28);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    ctx.fillStyle = PALETTE.woodDark;
-    ctx.beginPath();
-    ctx.moveTo(dx, dy + 96);
-    ctx.lineTo(dx, dy + 28);
-    ctx.arc(dx + 38, dy + 28, 38, Math.PI, 0);
-    ctx.lineTo(dx + 76, dy + 96);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = PALETTE.woodLight;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(dx + 38, dy + 28);
-    ctx.lineTo(dx + 38, dy + 96);
-    ctx.stroke();
-    ctx.fillStyle = '#e8c25e';
-    ctx.beginPath();
-    ctx.arc(dx + 52, dy + 66, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function paintCottage(ctx, state) {
-  const c = SCENERY.cottage;
-  ctx.fillStyle = PALETTE.cottageWall;
-  ctx.fillRect(c.x, c.y, c.w, c.h);
-  ctx.fillStyle = PALETTE.cottageRoof;
-  ctx.beginPath();
-  ctx.moveTo(c.x - 14, c.y);
-  ctx.lineTo(c.x + c.w / 2, c.y - 52);
-  ctx.lineTo(c.x + c.w + 14, c.y);
-  ctx.closePath();
-  ctx.fill();
-  // Warm window, lit from inside.
-  ctx.fillStyle = state.lampLit ? '#ffd98a' : '#ffb46a';
-  ctx.fillRect(c.x + 22, c.y + 34, 44, 48);
-  ctx.strokeStyle = PALETTE.woodDark;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(c.x + 22, c.y + 34, 44, 48);
-  ctx.beginPath();
-  ctx.moveTo(c.x + 44, c.y + 34);
-  ctx.lineTo(c.x + 44, c.y + 82);
-  ctx.moveTo(c.x + 22, c.y + 58);
-  ctx.lineTo(c.x + 66, c.y + 58);
-  ctx.stroke();
-  // Door of the cottage.
-  ctx.fillStyle = PALETTE.woodDark;
-  ctx.fillRect(c.x + 120, c.y + 48, 42, 77);
-  // The old radio on the windowsill, under the window.
-  ctx.fillStyle = '#6a4a2a';
-  ctx.fillRect(c.x + 92, c.y + 96, 58, 26);
-  ctx.fillStyle = '#e8c25e';
-  ctx.beginPath();
-  ctx.arc(c.x + 108, c.y + 109, 7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#2f2a33';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(c.x + 118, c.y + 96);
-  ctx.lineTo(c.x + 130, c.y + 74);
-  ctx.stroke();
-  if (state.radioHeard && !state.lampLit) {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-    ctx.font = 'italic 12px Georgia, serif';
-    ctx.fillText('~ static ~', c.x + 92, c.y + 66);
-  }
-}
-
-function paintDockAndBoat(ctx) {
-  const d = SCENERY.dock;
-  ctx.fillStyle = PALETTE.woodDark;
-  ctx.fillRect(d.x, d.y, d.w, d.h);
-  ctx.fillStyle = PALETTE.woodLight;
-  for (let i = 0; i < 8; i++) {
-    ctx.fillRect(d.x + 8 + i * 38, d.y + 2, 26, 4);
-  }
-  ctx.fillStyle = '#4a2c18';
-  ctx.fillRect(d.x + 300, d.y + 20, 8, 40);
-  // Mara's rowboat, tied at the dock.
-  ctx.fillStyle = '#7a4a2e';
-  ctx.beginPath();
-  ctx.moveTo(120, 600);
-  ctx.quadraticCurveTo(185, 640, 250, 600);
-  ctx.lineTo(238, 588);
-  ctx.lineTo(132, 588);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#a06a42';
-  ctx.fillRect(150, 592, 70, 5);
-  ctx.strokeStyle = '#d8c9a8';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(250, 600);
-  ctx.quadraticCurveTo(300, 585, 368, 606);
-  ctx.stroke();
-}
-
-// A small painted person: cloak, head, hair, boots. Reads by silhouette.
-function paintPerson(ctx, x, y, scale, opts) {
-  const s = scale;
-  const bob = opts.bob || 0;
-  ctx.save();
-  ctx.translate(x, y - bob);
-  ctx.scale(opts.facing || 1, 1);
-  // Cloak.
-  ctx.fillStyle = opts.cloak;
-  ctx.beginPath();
-  ctx.moveTo(-13 * s, 0);
-  ctx.quadraticCurveTo(-16 * s, -34 * s, -7 * s, -52 * s);
-  ctx.lineTo(7 * s, -52 * s);
-  ctx.quadraticCurveTo(16 * s, -34 * s, 13 * s, 0);
-  ctx.closePath();
-  ctx.fill();
-  // Boots.
-  ctx.fillStyle = '#2f241c';
-  ctx.fillRect(-11 * s, -4 * s, 9 * s, 5 * s);
-  ctx.fillRect(2 * s, -4 * s, 9 * s, 5 * s);
-  // Head and hair.
-  ctx.fillStyle = opts.skin;
-  ctx.beginPath();
-  ctx.arc(0, -60 * s, 9 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = opts.hair;
-  ctx.beginPath();
-  ctx.arc(-1 * s, -63 * s, 9.5 * s, Math.PI * 0.9, Math.PI * 2.05);
-  ctx.fill();
-  ctx.fillRect(-10 * s, -62 * s, 5 * s, 16 * s);
-  // Arm, reaching a little toward the scene.
-  ctx.strokeStyle = opts.cloak;
-  ctx.lineWidth = 5 * s;
-  ctx.beginPath();
-  ctx.moveTo(6 * s, -46 * s);
-  ctx.lineTo(14 * s, -34 * s);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function paintGull(ctx, state, now) {
-  const px = SCENERY.signpost.x;
-  const py = SCENERY.signpost.y;
-  // Signpost.
-  ctx.strokeStyle = PALETTE.woodDark;
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(px, py + 130);
-  ctx.lineTo(px, py);
-  ctx.stroke();
-  ctx.fillStyle = PALETTE.woodLight;
-  ctx.fillRect(px - 52, py + 6, 104, 22);
-  ctx.fillStyle = '#2f2a33';
-  ctx.font = 'bold 13px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('GULL ROCK', px, py + 21);
-  // The gull, perched on top, bobbing and blinking.
-  const bob = Math.sin(now / 700) * 2;
-  const gx = px + 4;
-  const gy = py - 8 + bob;
-  ctx.fillStyle = '#e8e8ea';
-  ctx.beginPath();
-  ctx.ellipse(gx, gy, 20, 13, -0.15, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#d8d8dc';
-  ctx.beginPath();
-  ctx.ellipse(gx - 16, gy + 4, 14, 7, 0.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f4f4f6';
-  ctx.beginPath();
-  ctx.arc(gx + 16, gy - 12, 8, 0, Math.PI * 2);
-  ctx.fill();
-  // One white wing, the gull's mark.
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.ellipse(gx - 2, gy - 6, 12, 5, -0.4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f2a35e';
-  ctx.beginPath();
-  ctx.moveTo(gx + 23, gy - 12);
-  ctx.lineTo(gx + 31, gy - 9);
-  ctx.lineTo(gx + 23, gy - 7);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#1c1626';
-  ctx.beginPath();
-  ctx.arc(gx + 18, gy - 14, 1.8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-  ctx.textAlign = 'left';
-}
-
-function paintSailor(ctx, state) {
-  // Sitting on a barrel between the tower and the cottage, mending a net.
-  const x = 800;
-  const y = 550;
-  ctx.fillStyle = '#6a4a2a';
-  ctx.beginPath();
-  ctx.ellipse(x, y - 8, 22, 26, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#4a2c18';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(x, y - 18, 22, 5, 0, 0, Math.PI);
-  ctx.stroke();
-  paintPerson(ctx, x, y - 22, 0.95, {
-    cloak: '#3c5a6a',
-    skin: '#d8a878',
-    hair: '#e8e8e8',
-    facing: -1,
-    bob: 0,
-  });
-  // Net in his lap.
-  ctx.strokeStyle = '#c9b98a';
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < 4; i++) {
-    ctx.beginPath();
-    ctx.moveTo(x - 18 + i * 10, y - 30);
-    ctx.lineTo(x - 10 + i * 10, y - 12);
-    ctx.stroke();
-  }
-}
-
-function paintFerry(ctx, state, now) {
-  if (!state.ferryComing) return;
-  // The ferry Marisol, coming in on the beam — big enough to spot at a glance.
-  const t = Math.min(1, (Date.now() - (state.lampLitAt || Date.now())) / 9000);
-  const fx = 1140 - t * 180;
-  const fy = 318;
-  ctx.save();
-  ctx.globalAlpha = 0.35 + t * 0.65;
-  // Its own riding light, warm against the dusk sea.
-  const glow = ctx.createRadialGradient(fx, fy - 26, 2, fx, fy - 26, 60);
-  glow.addColorStop(0, 'rgba(255, 217, 138, 0.9)');
-  glow.addColorStop(1, 'rgba(255, 217, 138, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(fx - 60, fy - 88, 120, 120);
-  ctx.translate(fx, fy);
-  ctx.scale(1.8, 1.8);
-  ctx.translate(-fx, -fy);
-  ctx.fillStyle = '#3a3340';
-  ctx.beginPath();
-  ctx.moveTo(fx - 46, fy);
-  ctx.lineTo(fx + 46, fy);
-  ctx.lineTo(fx + 36, fy + 14);
-  ctx.lineTo(fx - 36, fy + 14);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#f3e6c8';
-  ctx.fillRect(fx - 28, fy - 16, 56, 16);
-  ctx.fillStyle = '#ffd98a';
-  for (let i = 0; i < 4; i++) ctx.fillRect(fx - 22 + i * 12, fy - 12, 6, 8);
-  ctx.strokeStyle = '#2f2a33';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(fx, fy - 16);
-  ctx.lineTo(fx, fy - 30);
-  ctx.stroke();
-  ctx.fillStyle = '#a03d2d';
-  ctx.beginPath();
-  ctx.moveTo(fx, fy - 30);
-  ctx.lineTo(fx + 16, fy - 25);
-  ctx.lineTo(fx, fy - 20);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function paintHotspotMarkers(ctx, state, now) {
-  const pulse = 0.55 + 0.45 * Math.sin(now / 320);
-  for (const h of visibleHotspots(state)) {
-    // Once the door stands open, the clock inside is the live hotspot —
-    // the door's own marker would only crowd the clock's label.
-    if (h.id === 'door' && state.doorUnlocked) continue;
-    const m = h.marker;
-    // A warm glint dot above each hotspot, so all three read as usable.
-    ctx.save();
-    ctx.globalAlpha = 0.5 + pulse * 0.5;
-    ctx.fillStyle = PALETTE.accent;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, 5 + pulse * 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 217, 138, 0.7)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, 10 + pulse * 4, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-    // Small label under the glint.
-    ctx.fillStyle = 'rgba(28, 20, 38, 0.72)';
-    ctx.font = 'bold 12px Georgia, serif';
-    const w = ctx.measureText(h.short).width + 12;
-    ctx.beginPath();
-    ctx.roundRect(m.x - w / 2, m.y + 14, w, 18, 9);
-    ctx.fill();
-    ctx.fillStyle = '#fdf3d8';
-    ctx.textAlign = 'center';
-    ctx.fillText(h.short, m.x, m.y + 27);
-    ctx.textAlign = 'left';
-  }
-  // Hover ring + tooltip label for the hotspot under the mouse.
-  const hover = state.hoverHotspot;
-  if (hover) {
-    ctx.save();
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([8, 6]);
-    ctx.lineDashOffset = -(now / 60) % 14;
-    ctx.strokeRect(hover.x - 4, hover.y - 4, hover.w + 8, hover.h + 8);
-    ctx.restore();
-    const label = hover.label + (state.selectedItem ? '  ·  use ' + state.selectedItem : '');
-    ctx.font = 'bold 14px Georgia, serif';
-    const w = ctx.measureText(label).width + 18;
-    const lx = Math.max(8, Math.min(CANVAS_W - w - 8, (state.hoverX || hover.x) + 14));
-    const ly = Math.max(8, (state.hoverY || hover.y) - 34);
-    ctx.fillStyle = PALETTE.uiPanel;
-    ctx.beginPath();
-    ctx.roundRect(lx, ly, w, 26, 8);
-    ctx.fill();
-    ctx.strokeStyle = PALETTE.uiEdge;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = PALETTE.uiText;
-    ctx.fillText(label, lx + 9, ly + 18);
-  }
-}
-
-function paintDialogueBox(ctx, state) {
-  const line = currentLine(state);
-  if (!line) return;
-  // The dialogue box sits on the right, so Mara (usually stage-left) stays
-  // visible beside it — the cover screenshot needs both at once.
-  const box = { x: 420, y: 500, w: 600, h: 124 };
-  ctx.save();
-  ctx.fillStyle = PALETTE.uiPanel;
-  ctx.strokeStyle = PALETTE.uiEdge;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(box.x, box.y, box.w, box.h, 12);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = PALETTE.accent;
-  ctx.font = 'bold 16px Georgia, serif';
-  ctx.fillText(line.speaker, box.x + 22, box.y + 30);
-  ctx.fillStyle = PALETTE.uiMuted;
-  ctx.font = 'italic 13px Georgia, serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(state.dialogue.length > 1 ? 'click to continue ▸' : 'click to close ▸', box.x + box.w - 18, box.y + 30);
-  ctx.textAlign = 'left';
-  ctx.fillStyle = PALETTE.uiText;
-  ctx.font = '17px Georgia, serif';
-  wrapText(ctx, line.text, box.x + 22, box.y + 58, box.w - 44, 24);
-  ctx.restore();
-}
-
-function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+// Break a line into lines that fit a width, for the dialogue box.
+export function wrapText(ctx, text, maxWidth) {
   const words = text.split(' ');
+  const lines = [];
   let line = '';
-  let yy = y;
   for (const word of words) {
     const test = line ? line + ' ' + word : word;
     if (ctx.measureText(test).width > maxWidth && line) {
-      ctx.fillText(line, x, yy);
+      lines.push(line);
       line = word;
-      yy += lineHeight;
     } else {
       line = test;
     }
   }
-  ctx.fillText(line, x, yy);
+  if (line) lines.push(line);
+  return lines;
+}
+
+export function paintSky(ctx, state) {
+  const grad = ctx.createLinearGradient(0, 0, 0, 320);
+  grad.addColorStop(0, PALETTE.skyTop);
+  grad.addColorStop(0.55, PALETTE.skyMid);
+  grad.addColorStop(1, PALETTE.skyLow);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, CANVAS_W, 320);
+  // Early stars, seeded so they never move.
+  const rand = mulberry32(7);
+  ctx.fillStyle = 'rgba(255, 244, 214, 0.85)';
+  for (let i = 0; i < 46; i++) {
+    const x = rand() * CANVAS_W;
+    const y = rand() * 150;
+    const r = rand() * 1.6 + 0.5;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // The low sun and its glow over the sea.
+  const sun = { x: 215, y: 185, r: 58 };
+  const glow = ctx.createRadialGradient(sun.x, sun.y, 8, sun.x, sun.y, 190);
+  glow.addColorStop(0, 'rgba(255, 158, 87, 0.85)');
+  glow.addColorStop(1, 'rgba(255, 158, 87, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(sun.x - 200, sun.y - 200, 400, 400);
+  ctx.fillStyle = PALETTE.sunCore;
+  ctx.beginPath();
+  ctx.arc(sun.x, sun.y, sun.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.sunGlow;
+  ctx.beginPath();
+  ctx.arc(sun.x, sun.y, sun.r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function paintSea(ctx, state) {
+  const grad = ctx.createLinearGradient(0, 300, 0, 480);
+  grad.addColorStop(0, PALETTE.seaFar);
+  grad.addColorStop(1, PALETTE.seaNear);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 300, CANVAS_W, 180);
+  // Sun road on the water: a soft warm glow beneath the sun.
+  const road = ctx.createRadialGradient(215, 360, 8, 215, 360, 110);
+  road.addColorStop(0, 'rgba(255, 176, 92, 0.6)');
+  road.addColorStop(1, 'rgba(255, 176, 92, 0)');
+  ctx.fillStyle = road;
+  ctx.beginPath();
+  ctx.ellipse(215, 375, 110, 46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Seeded wave strokes.
+  const rand = mulberry32(21);
+  ctx.strokeStyle = 'rgba(230, 240, 255, 0.35)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 26; i++) {
+    const x = rand() * CANVAS_W;
+    const y = 315 + rand() * 150;
+    const len = 26 + rand() * 42;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y);
+    ctx.stroke();
+  }
+}
+
+export function paintGround(ctx, state) {
+  // Grassy cliff top, then the beach down to the bottom of the screen.
+  ctx.fillStyle = PALETTE.grass;
+  ctx.fillRect(0, 460, CANVAS_W, 34);
+  const grad = ctx.createLinearGradient(0, 494, 0, CANVAS_H);
+  grad.addColorStop(0, PALETTE.sandDry);
+  grad.addColorStop(1, PALETTE.sandWet);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 494, CANVAS_W, CANVAS_H - 494);
+  // Tide pools near the chest.
+  ctx.fillStyle = 'rgba(61, 90, 128, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(1125, 622, 74, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(980, 660, 52, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Seeded pebbles and shells.
+  const rand = mulberry32(33);
+  for (let i = 0; i < 30; i++) {
+    const x = rand() * CANVAS_W;
+    const y = 510 + rand() * 190;
+    ctx.fillStyle = rand() > 0.5 ? '#7d6242' : '#d8c49a';
+    ctx.beginPath();
+    ctx.arc(x, y, 2 + rand() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export function paintLighthouse(ctx, state) {
+  const cx = 640;
+  const baseY = 470;
+  // The tower: a white column with two red bands, wider at the foot.
+  ctx.fillStyle = PALETTE.towerWhite;
+  ctx.beginPath();
+  ctx.moveTo(cx - 52, baseY);
+  ctx.lineTo(cx - 34, 150);
+  ctx.lineTo(cx + 34, 150);
+  ctx.lineTo(cx + 52, baseY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PALETTE.towerRed;
+  ctx.beginPath();
+  ctx.moveTo(cx - 47, 380);
+  ctx.lineTo(cx - 41, 330);
+  ctx.lineTo(cx + 41, 330);
+  ctx.lineTo(cx + 47, 380);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx - 39, 250);
+  ctx.lineTo(cx - 35, 210);
+  ctx.lineTo(cx + 35, 210);
+  ctx.lineTo(cx + 39, 250);
+  ctx.closePath();
+  ctx.fill();
+  // The door, or the open dark doorway with the clock inside.
+  if (state.flags.doorOpen) {
+    ctx.fillStyle = '#241a10';
+    roundRect(ctx, cx - 20, baseY - 62, 40, 62, 6);
+    ctx.fill();
+    ctx.fillStyle = '#f7efdc';
+    ctx.beginPath();
+    ctx.arc(cx, baseY - 96, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1d1a16';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, baseY - 96);
+    ctx.lineTo(cx, baseY - 108);
+    ctx.moveTo(cx, baseY - 96);
+    ctx.lineTo(cx + 8, baseY - 92);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = PALETTE.woodDark;
+    roundRect(ctx, cx - 20, baseY - 62, 40, 62, 6);
+    ctx.fill();
+    ctx.fillStyle = PALETTE.gold;
+    ctx.beginPath();
+    ctx.arc(cx + 11, baseY - 32, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // The lamp room: dark glass until the lamp is lit, then gold.
+  ctx.fillStyle = '#2c2c38';
+  ctx.fillRect(cx - 36, 108, 72, 44);
+  if (state.flags.lampLit) {
+    const glow = ctx.createRadialGradient(cx, 130, 6, cx, 130, 150);
+    glow.addColorStop(0, 'rgba(255, 214, 110, 0.95)');
+    glow.addColorStop(1, 'rgba(255, 214, 110, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - 160, -20, 320, 300);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillRect(cx - 30, 112, 60, 36);
+    // The beam, turning over the sea.
+    ctx.fillStyle = 'rgba(255, 230, 150, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(cx, 130);
+    ctx.lineTo(180, 300);
+    ctx.lineTo(180, 200);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#14141e';
+    ctx.fillRect(cx - 30, 112, 60, 36);
+  }
+  // Roof cap and railing.
+  ctx.fillStyle = PALETTE.towerRed;
+  ctx.beginPath();
+  ctx.moveTo(cx - 42, 108);
+  ctx.lineTo(cx, 78);
+  ctx.lineTo(cx + 42, 108);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PALETTE.gold;
+  ctx.beginPath();
+  ctx.arc(cx, 74, 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function paintCottage(ctx, state) {
+  const c = { x: 1000, y: 380, w: 190, h: 110 };
+  // Walls, slate roof, lit window, and the radio on its sill.
+  ctx.fillStyle = PALETTE.cottageWall;
+  ctx.fillRect(c.x, c.y, c.w, c.h);
+  ctx.fillStyle = PALETTE.roofSlate;
+  ctx.beginPath();
+  ctx.moveTo(c.x - 12, c.y);
+  ctx.lineTo(c.x + c.w / 2, c.y - 52);
+  ctx.lineTo(c.x + c.w + 12, c.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PALETTE.windowLit;
+  ctx.fillRect(c.x + 24, c.y + 28, 34, 40);
+  ctx.strokeStyle = PALETTE.woodDark;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(c.x + 24, c.y + 28, 34, 40);
+  ctx.beginPath();
+  ctx.moveTo(c.x + 41, c.y + 28);
+  ctx.lineTo(c.x + 41, c.y + 68);
+  ctx.moveTo(c.x + 24, c.y + 48);
+  ctx.lineTo(c.x + 58, c.y + 48);
+  ctx.stroke();
+  // The radio: a small wooden box with a dial and an aerial.
+  ctx.fillStyle = PALETTE.woodDark;
+  roundRect(ctx, 1062, 402, 46, 30, 4);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.windowLit;
+  ctx.beginPath();
+  ctx.arc(1072, 417, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#2c2c38';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(1100, 402);
+  ctx.lineTo(1118, 372);
+  ctx.stroke();
+  // Door.
+  ctx.fillStyle = PALETTE.woodDark;
+  ctx.fillRect(c.x + 120, c.y + 48, 36, 62);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.beginPath();
+  ctx.arc(c.x + 148, c.y + 80, 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function paintDockAndBoat(ctx, state) {
+  // Wooden dock planks and posts at bottom left.
+  ctx.fillStyle = PALETTE.woodLight;
+  for (let i = 0; i < 6; i++) {
+    ctx.fillRect(60 + i * 42, 585, 38, 16);
+  }
+  ctx.fillStyle = PALETTE.woodDark;
+  ctx.fillRect(66, 600, 10, 34);
+  ctx.fillRect(292, 600, 10, 34);
+  // The rowboat, beached beside the dock.
+  ctx.fillStyle = '#7a4a26';
+  ctx.beginPath();
+  ctx.moveTo(120, 628);
+  ctx.lineTo(250, 628);
+  ctx.lineTo(232, 656);
+  ctx.lineTo(140, 656);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#a06a3a';
+  ctx.fillRect(150, 628, 70, 8);
+  ctx.strokeStyle = PALETTE.woodDark;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(185, 628);
+  ctx.lineTo(185, 656);
+  ctx.stroke();
+  // The tide-pool chest at bottom right.
+  const chestX = 1125;
+  const chestY = 605;
+  ctx.fillStyle = state.flags.chestOpen ? '#3a2a16' : PALETTE.woodDark;
+  roundRect(ctx, chestX - 44, chestY - 26, 88, 44, 6);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.gold;
+  ctx.fillRect(chestX - 44, chestY - 8, 88, 6);
+  if (!state.flags.chestOpen) {
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fillRect(chestX - 6, chestY - 12, 12, 16);
+  } else {
+    ctx.fillStyle = '#2c2114';
+    ctx.fillRect(chestX - 38, chestY - 22, 76, 12);
+  }
+  // The wooden GULL ROCK sign.
+  ctx.fillStyle = PALETTE.woodDark;
+  ctx.fillRect(180, 470, 10, 52);
+  ctx.fillStyle = PALETTE.woodLight;
+  ctx.fillRect(138, 440, 104, 34);
+  ctx.fillStyle = PALETTE.ink;
+  ctx.font = 'bold 13px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GULL ROCK', 190, 457);
+}
+
+export function paintPerson(ctx, state) {
+  // Mara: a red dress, dark hair, a silhouette that reads at a glance.
+  // She bobs gently while she walks.
+  const bob = state.walking ? Math.sin(state.walkBob) * 3 : 0;
+  const x = state.maraX;
+  const y = state.maraY + bob;
+  ctx.save();
+  ctx.translate(x, y);
+  // Dress.
+  ctx.fillStyle = PALETTE.maraDress;
+  ctx.beginPath();
+  ctx.moveTo(0, -52);
+  ctx.lineTo(-13, -6);
+  ctx.lineTo(13, -6);
+  ctx.closePath();
+  ctx.fill();
+  // Head and hair.
+  ctx.fillStyle = PALETTE.maraSkin;
+  ctx.beginPath();
+  ctx.arc(0, -60, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.maraHair;
+  ctx.beginPath();
+  ctx.arc(0, -63, 10, Math.PI, 0);
+  ctx.fill();
+  ctx.fillRect(-10, -63, 5, 16);
+  ctx.fillRect(5, -63, 5, 16);
+  // Arms, swinging with the walk.
+  const swing = state.walking ? Math.sin(state.walkBob) * 5 : 0;
+  ctx.strokeStyle = PALETTE.maraSkin;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-6, -46);
+  ctx.lineTo(-12, -30 + swing);
+  ctx.moveTo(6, -46);
+  ctx.lineTo(12, -30 - swing);
+  ctx.stroke();
+  // Feet.
+  ctx.fillStyle = PALETTE.ink;
+  ctx.fillRect(-9, -6, 7, 4);
+  ctx.fillRect(2, -6, 7, 4);
+  ctx.restore();
+}
+
+export function paintGull(ctx, state) {
+  // The white gull, perched on the sign — it turns its head as the story moves.
+  const x = 185;
+  const y = 424;
+  const stage = state.flags.lampLit ? 2 : state.flags.hasKey ? 1 : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = PALETTE.gullWhite;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 16, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(13, -11, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8915a';
+  ctx.beginPath();
+  ctx.moveTo(19, -12);
+  ctx.lineTo(28, -9);
+  ctx.lineTo(19, -7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#1d1a16';
+  ctx.beginPath();
+  ctx.arc(15 + stage, -13, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  // A wing that lifts when the lamp is lit.
+  ctx.strokeStyle = '#cfcfc4';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-4, -4);
+  ctx.quadraticCurveTo(2, -14 - stage * 4, 12, -6);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function paintSailor(ctx, state) {
+  // The old sailor by the cottage: navy coat, white beard, cap.
+  const x = 935;
+  const y = 445;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1.25, 1.25);
+  ctx.fillStyle = '#46688c';
+  ctx.beginPath();
+  ctx.moveTo(0, -58);
+  ctx.lineTo(-14, -4);
+  ctx.lineTo(14, -4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f2c9a0';
+  ctx.beginPath();
+  ctx.arc(0, -64, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f8f8f2';
+  ctx.beginPath();
+  ctx.arc(0, -56, 7, 0, Math.PI);
+  ctx.fill();
+  ctx.fillStyle = '#2c3a4a';
+  ctx.fillRect(-10, -74, 20, 7);
+  ctx.fillRect(-12, -70, 24, 4);
+  // His hand lifts in greeting once he trusts Mara.
+  ctx.strokeStyle = '#f2c9a0';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(8, -48);
+  ctx.lineTo(state.flags.letterShown ? 22 : 14, state.flags.letterShown ? -58 : -34);
+  ctx.stroke();
+  ctx.fillStyle = '#1d1a16';
+  ctx.fillRect(-9, -4, 7, 4);
+  ctx.fillRect(2, -4, 7, 4);
+  ctx.restore();
+}
+
+export function paintFerry(ctx, state) {
+  // The ferry Marisol, arriving on the horizon once the radio call lands.
+  if (!state.flags.ferryHere) return;
+  const x = 990;
+  const y = 348;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = '#f4ede0';
+  ctx.beginPath();
+  ctx.moveTo(-52, 0);
+  ctx.lineTo(52, 0);
+  ctx.lineTo(40, 16);
+  ctx.lineTo(-40, 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PALETTE.towerRed;
+  ctx.fillRect(-52, -4, 104, 6);
+  ctx.fillStyle = '#33506e';
+  ctx.fillRect(-30, -22, 60, 20);
+  ctx.fillStyle = PALETTE.windowLit;
+  for (let i = 0; i < 4; i++) ctx.fillRect(-24 + i * 14, -17, 8, 8);
+  ctx.fillStyle = '#2c2c38';
+  ctx.fillRect(-4, -34, 8, 14);
+  ctx.restore();
+  // Its wake.
+  ctx.strokeStyle = 'rgba(240, 248, 255, 0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x - 70, y + 22);
+  ctx.lineTo(x - 120, y + 30);
+  ctx.moveTo(x + 70, y + 22);
+  ctx.lineTo(x + 120, y + 30);
+  ctx.stroke();
+}
+
+export function paintHotspotMarkers(ctx, state) {
+  const now = Date.now();
+  for (const spot of visibleHotspots(state)) {
+    const active = state.hoverId === spot.id || state.focusId === spot.id;
+    const glow = active || (state.hoverGlowUntil && now < state.hoverGlowUntil && state.hoverId === spot.id);
+    ctx.save();
+    ctx.strokeStyle = active ? '#ffd98a' : 'rgba(255, 217, 138, 0.75)';
+    ctx.lineWidth = active ? 3 : 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.arc(spot.x, spot.y, spot.r * 0.62 + (glow ? 4 : 0), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = active ? '#ffd98a' : 'rgba(255, 217, 138, 0.85)';
+    ctx.beginPath();
+    ctx.arc(spot.x, spot.y - spot.r * 0.62, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    // The label, small and readable, above the ring.
+    ctx.font = 'bold 12px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = 'rgba(20, 16, 12, 0.72)';
+    const labelW = ctx.measureText(spot.label).width + 12;
+    ctx.fillRect(spot.x - labelW / 2, spot.y - spot.r - 26, labelW, 18);
+    ctx.fillStyle = '#f7efdc';
+    ctx.fillText(spot.label, spot.x, spot.y - spot.r - 9);
+    ctx.restore();
+  }
+}
+
+export function paintDialogueBox(ctx, state) {
+  const line = currentLine(state);
+  if (!line) return;
+  const box = { x: 260, y: 470, w: 740, h: 108 };
+  ctx.save();
+  ctx.fillStyle = 'rgba(24, 18, 12, 0.88)';
+  roundRect(ctx, box.x, box.y, box.w, box.h, 10);
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.gold;
+  ctx.lineWidth = 2;
+  roundRect(ctx, box.x, box.y, box.w, box.h, 10);
+  ctx.stroke();
+  ctx.fillStyle = '#ffd98a';
+  ctx.font = 'bold 15px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(line.speaker, box.x + 18, box.y + 12);
+  ctx.fillStyle = '#f7efdc';
+  ctx.font = '16px Georgia, serif';
+  const wrapped = wrapText(ctx, line.text, box.w - 36);
+  wrapped.forEach((row, i) => ctx.fillText(row, box.x + 18, box.y + 38 + i * 21));
+  ctx.fillStyle = '#d9c9a8';
+  ctx.font = '12px Georgia, serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('click to continue ▸', box.x + box.w - 14, box.y + box.h - 20);
+  ctx.restore();
+}
+
+function paintTitleBar(ctx, state) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(20, 16, 12, 0.72)';
+  ctx.fillRect(0, 0, CANVAS_W, 40);
+  ctx.fillStyle = '#f7efdc';
+  ctx.font = 'bold 18px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText("The Lighthouse Keeper's Last Letter", 18, 21);
+  ctx.font = '13px Georgia, serif';
+  ctx.fillStyle = '#d9c9a8';
+  ctx.fillText('Gull Rock · dusk', 430, 21);
+  // Restart button, top right.
+  ctx.fillStyle = '#3a2f22';
+  roundRect(ctx, 1150, 7, 112, 26, 6);
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.gold;
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, 1150, 7, 112, 26, 6);
+  ctx.stroke();
+  ctx.fillStyle = '#f7efdc';
+  ctx.font = 'bold 13px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Restart (R)', 1206, 21);
+  ctx.restore();
 }
 
 function paintToast(ctx, state) {
   if (!state.toast || Date.now() > state.toastUntil) return;
   ctx.save();
-  ctx.font = 'italic 16px Georgia, serif';
+  ctx.font = '14px Georgia, serif';
   const w = ctx.measureText(state.toast).width + 28;
-  const x = (CANVAS_W - w) / 2;
-  ctx.fillStyle = PALETTE.uiPanel;
-  ctx.beginPath();
-  ctx.roundRect(x, 452, w, 34, 10);
+  ctx.fillStyle = 'rgba(20, 16, 12, 0.78)';
+  roundRect(ctx, (CANVAS_W - w) / 2, 440, w, 30, 8);
   ctx.fill();
-  ctx.strokeStyle = PALETTE.uiEdge;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = PALETTE.uiText;
+  ctx.fillStyle = '#f7efdc';
   ctx.textAlign = 'center';
-  ctx.fillText(state.toast, CANVAS_W / 2, 475);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(state.toast, CANVAS_W / 2, 456);
   ctx.restore();
 }
 
-function paintHud(ctx, state) {
-  // Title, top-left.
+function paintWinPanel(ctx, state) {
   ctx.save();
-  ctx.fillStyle = 'rgba(28, 20, 38, 0.72)';
-  ctx.beginPath();
-  ctx.roundRect(16, 14, 430, 44, 10);
-  ctx.fill();
-  ctx.fillStyle = PALETTE.accent;
-  ctx.font = 'bold 20px Georgia, serif';
-  ctx.fillText("The Lighthouse Keeper's Last Letter", 30, 34);
-  ctx.fillStyle = PALETTE.uiMuted;
-  ctx.font = '13px Georgia, serif';
-  ctx.fillText('Gull Rock · dusk — light the lamp before first light', 30, 50);
-  // Restart button, top-right.
-  ctx.fillStyle = 'rgba(28, 20, 38, 0.82)';
-  ctx.strokeStyle = PALETTE.uiEdge;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(1120, 16, 136, 36, 10);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = PALETTE.uiText;
-  ctx.font = 'bold 15px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('↻  Restart  (R)', 1188, 39);
-  ctx.textAlign = 'left';
-  ctx.restore();
-}
-
-function paintWinOverlay(ctx, state) {
-  if (!state.won || currentLine(state)) return;
-  ctx.save();
-  ctx.fillStyle = 'rgba(20, 12, 30, 0.55)';
+  ctx.fillStyle = 'rgba(12, 10, 16, 0.62)';
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  const box = { x: 340, y: 180, w: 600, h: 330 };
-  ctx.fillStyle = PALETTE.uiPanel;
-  ctx.strokeStyle = PALETTE.accent;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(box.x, box.y, box.w, box.h, 16);
+  const panel = { x: 340, y: 150, w: 600, h: 330 };
+  ctx.fillStyle = PALETTE.paper;
+  roundRect(ctx, panel.x, panel.y, panel.w, panel.h, 12);
   ctx.fill();
+  ctx.strokeStyle = PALETTE.gold;
+  ctx.lineWidth = 3;
+  roundRect(ctx, panel.x, panel.y, panel.w, panel.h, 12);
   ctx.stroke();
-  ctx.fillStyle = PALETTE.accent;
+  ctx.fillStyle = PALETTE.ink;
   ctx.font = 'bold 30px Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('The Light Is Lit', CANVAS_W / 2, box.y + 58);
-  ctx.fillStyle = PALETTE.uiText;
-  ctx.font = '17px Georgia, serif';
-  const secs = Math.round((Date.now() - state.startedAt) / 1000);
-  const timeText = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
-  const lines = [
-    'The beam turns over the sea, and the ferry Marisol',
-    'answers on the radio: ten minutes out.',
-    '',
-    'The letter will reach the mainland tonight.',
-    'Tomas kept the light. Now, so do you.',
-    '',
-    `Solved in ${state.clicks} clicks · ${state.moves} walks · ${timeText}`,
-  ];
-  lines.forEach((l, i) => ctx.fillText(l, CANVAS_W / 2, box.y + 104 + i * 26));
+  ctx.textBaseline = 'top';
+  ctx.fillText('The Light Is Lit', CANVAS_W / 2, panel.y + 24);
+  ctx.font = '16px Georgia, serif';
+  const body = 'The beam turns over the sea, and the ferry Marisol answers on the radio: ten minutes out. The letter will reach the mainland tonight. Tomas kept the light. Now, so do you.';
+  const wrapped = wrapText(ctx, body, panel.w - 72);
+  wrapped.forEach((row, i) => ctx.fillText(row, CANVAS_W / 2, panel.y + 76 + i * 23));
+  ctx.font = 'bold 15px Georgia, serif';
+  ctx.fillStyle = '#7a4a26';
+  ctx.fillText(`Solved in ${state.clicks} clicks · ${state.walks} walks · ${elapsedText(state)}`, CANVAS_W / 2, panel.y + 216);
   // Play again button.
-  ctx.fillStyle = PALETTE.accent;
-  ctx.beginPath();
-  ctx.roundRect(CANVAS_W / 2 - 90, box.y + box.h - 64, 180, 44, 10);
+  ctx.fillStyle = PALETTE.towerRed;
+  roundRect(ctx, 540, 520, 200, 46, 8);
   ctx.fill();
-  ctx.fillStyle = '#2f241c';
+  ctx.fillStyle = '#f7efdc';
   ctx.font = 'bold 17px Georgia, serif';
-  ctx.fillText('↻  Play again', CANVAS_W / 2, box.y + box.h - 36);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Play again', CANVAS_W / 2, 544);
   ctx.restore();
 }
 
-function paintChest(ctx, state) {
-  // A small sea chest, half-buried at the tide pool's edge.
-  const x = 1042;
-  const y = 566;
-  ctx.save();
-  ctx.fillStyle = '#5a3a28';
-  ctx.beginPath();
-  ctx.roundRect(x, y, 76, 34, 6);
-  ctx.fill();
-  ctx.fillStyle = state.chestOpened ? '#3a2418' : '#7a5232';
-  ctx.beginPath();
-  if (state.chestOpened) {
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + 10, y - 26);
-    ctx.lineTo(x + 66, y - 26);
-    ctx.lineTo(x + 76, y);
-  } else {
-    ctx.ellipse(x + 38, y, 38, 12, 0, Math.PI, 0);
-  }
-  ctx.fill();
-  ctx.strokeStyle = '#e8c25e';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(x + 38, y - (state.chestOpened ? 26 : 12));
-  ctx.lineTo(x + 38, y + 34);
-  ctx.stroke();
-  ctx.fillStyle = '#e8c25e';
-  ctx.beginPath();
-  ctx.arc(x + 38, y + 6, 5, 0, Math.PI * 2);
-  ctx.fill();
-  // Seaweed draped over the lid.
-  ctx.strokeStyle = '#3c6a4a';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(x + 8, y + 2);
-  ctx.quadraticCurveTo(x + 16, y - 10, x + 26, y);
-  ctx.moveTo(x + 58, y + 4);
-  ctx.quadraticCurveTo(x + 66, y - 8, x + 72, y + 2);
-  ctx.stroke();
-  ctx.restore();
-}
-
-export function render(ctx, state) {
-  const now = Date.now();
+// Draw one whole frame: the scene, then the people, then the interface.
+export function paintFrame(ctx, state) {
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-  paintSky(ctx, now);
-  paintSea(ctx, now);
-  paintFerry(ctx, state, now);
-  paintGround(ctx);
+  paintSky(ctx, state);
+  paintSea(ctx, state);
+  paintFerry(ctx, state);
+  paintGround(ctx, state);
   paintLighthouse(ctx, state);
   paintCottage(ctx, state);
-  paintDockAndBoat(ctx);
-  paintChest(ctx, state);
-  paintGull(ctx, state, now);
+  paintDockAndBoat(ctx, state);
+  paintGull(ctx, state);
   paintSailor(ctx, state);
-  // Mara, walking with a little bob.
-  const bob = state.walkTargetX !== null ? Math.abs(Math.sin(state.walkBob)) * 4 : 0;
-  paintPerson(ctx, state.maraX, state.maraY, 1.05, {
-    cloak: '#a03d2d',
-    skin: '#e8b98a',
-    hair: '#3a2a1c',
-    facing: state.facing,
-    bob,
-  });
-  // The dialogue box sits on the right, so Mara (usually stage-left) stays
-  // visible beside it — the cover screenshot needs both at once. Hotspot
-  // markers are painted after it, so their labels stay readable over it.
+  paintPerson(ctx, state);
+  paintHotspotMarkers(ctx, state);
+  drawInventoryStrip(ctx, state);
   paintToast(ctx, state);
   paintDialogueBox(ctx, state);
-  paintHotspotMarkers(ctx, state, now);
-  paintHud(ctx, state);
-  drawInventoryStrip(ctx, state);
-  paintWinOverlay(ctx, state);
+  paintTitleBar(ctx, state);
+  if (state.flags.won && !state.dialogue) paintWinPanel(ctx, state);
 }

@@ -1,144 +1,157 @@
-// puzzles.js — one job: the puzzle chain. Every click on a hotspot lands here,
-// and every step is solved from the story (key from the tide, oil from a memory,
-// fire from the matches) — never by combining everything with everything.
+// puzzles.js — the puzzle chain itself. One job: decide what happens when
+// Mara arrives at a hotspot, with or without an object in hand.
 
-import { addItem, hasItem, selectItem } from './inventory.js';
-import { gullLines, sailorLines, radioLines, boatLines, openDialogue } from './dialog.js';
+import { openDialogue, gullLines, sailorLines, radioLines, boatLines } from './dialog.js';
+import { addItem, selectedItemObject } from './inventory.js';
+import { playPickup, playClick, playWin } from './sfx.js';
 
+// A short line under the scene that fades after a few seconds.
 export function showToast(state, text) {
   state.toast = text;
-  state.toastUntil = Date.now() + 2600;
+  state.toastUntil = Date.now() + 3600;
 }
 
-function say(state, speaker, lines) {
-  openDialogue(state, speaker, lines);
+// A line spoken by Mara herself, in the dialogue box.
+export function say(state, text) {
+  openDialogue(state, 'Mara', [text]);
 }
 
-// What happens when Mara arrives at a hotspot and uses it (or uses an item on it).
-// Returns nothing; it mutates state, opens dialogue, or shows a toast.
-export function activateHotspot(state, hotspot) {
-  const item = state.selectedItem;
-  state.selectedItem = null;
+// A nudge when the player uses the wrong object somewhere.
+export function wrongUseHint(state, itemName, place) {
+  showToast(state, `${itemName} does not belong at ${place}.`);
+  playClick();
+}
 
-  switch (hotspot.id) {
+// The heart of the game: Mara has arrived at a hotspot. What happens depends
+// on the chain — each link only opens once the one before it is solved.
+export function activateHotspot(state, spot) {
+  const f = state.flags;
+  const held = selectedItemObject(state);
+  state.selectedId = null;
+
+  switch (spot.id) {
     case 'chest': {
-      if (!state.chestOpened) {
-        state.chestOpened = true;
-        state.hasBrassKey = true;
-        addItem(state, { id: 'key', name: 'Brass key', blurb: 'Warm from the sun. It fits the tower door.' });
-        say(state, 'Mara', [
-          'The lid gives with a salty groan. Inside, wrapped in oilcloth: a brass key.',
-          '"Tomas hid the tower key where only the tide could keep it. Clever old keeper."',
-        ]);
-      } else {
-        say(state, 'Mara', ['The chest is empty now, except for wet sand and one very smug hermit crab.']);
+      if (f.chestOpen) {
+        say(state, 'The tide-pool chest stands open and empty. The sea gave up its key already.');
+        return;
       }
-      break;
+      f.chestOpen = true;
+      f.hasKey = true;
+      addItem(state, { id: 'key', name: 'Brass key', blurb: 'A brass key, green with salt — it fits the tower door.' });
+      playPickup();
+      say(state, 'Inside the chest, wrapped in oilcloth: a brass key, green with salt. It has to fit the tower door.');
+      return;
     }
     case 'door': {
-      if (item === 'key' && !state.doorUnlocked) {
-        state.doorUnlocked = true;
-        say(state, 'Mara', [
-          'The brass key turns — once, twice — and the door swings open on the smell of oil and old storms.',
-          'Inside the doorway, the tower clock hangs silent, stopped at dusk.',
-        ]);
-      } else if (!state.doorUnlocked) {
-        showToast(state, 'Locked. The keyhole is brass, and shaped like a gull in flight.');
-        say(state, 'Mara', ['Locked tight. Tomas hid the key somewhere the tide could keep it...']);
-      } else {
-        say(state, 'Mara', ['The door stands open. The clock inside waits to be wound.']);
+      if (f.doorOpen) {
+        say(state, 'The tower door stands open. The clock inside still ticks — wind it, and the tower will wake.');
+        return;
       }
-      break;
+      if (held && held.id === 'key') {
+        f.doorOpen = true;
+        playPickup();
+        say(state, 'The brass key turns with a groan, and the tower door swings open. Inside, a clock ticks in the dark.');
+        return;
+      }
+      say(state, 'Locked. The keyhole is brass, and old. Something brass would fit it — something from the tide.');
+      return;
     }
     case 'clock': {
-      if (!state.clockWound) {
-        state.clockWound = true;
-        say(state, 'Mara', [
-          'You wind the clock. Tick... tick... tick. The tower clears its throat after years of silence.',
-          '"One more thing, keeper: the lamp is dry. It needs oil before it can burn."',
-        ]);
-      } else {
-        say(state, 'Mara', ['The clock ticks on, steady as a heartbeat. Dusk will not catch it stopped again.']);
+      if (f.clockWound) {
+        say(state, 'The clock ticks steady now. The tower has cleared its throat after years of silence.');
+        return;
       }
-      break;
-    }
-    case 'gull': {
-      if (item === 'letter') {
-        say(state, 'Gull', [
-          'The gull pecks the wax seal once, respectfully. "Tomas\'s hand, sure as sunrise."',
-          '"Take it to the sailor, keeper. He has been waiting to hear that letter longer than you have."',
-        ]);
-      } else {
-        say(state, 'Gull', gullLines(state));
-      }
-      break;
+      f.clockWound = true;
+      playPickup();
+      say(state, 'You wind the clock. Tick... tick... tick. The tower clears its throat after years of silence.');
+      return;
     }
     case 'sailor': {
-      if (item === 'letter' && !state.sailorRemembers) {
-        state.sailorRemembers = true;
-        state.hasLanternOil = true;
-        addItem(state, { id: 'oil', name: 'Lantern oil', blurb: 'The sailor’s oil, for a lamp that has been dry too long.' });
-        say(state, 'Old Sailor', sailorLines(state));
-      } else if (item === 'letter') {
-        say(state, 'Old Sailor', ['"I have read it in my heart already, girl. Keep it safe — and light that lamp."']);
-      } else {
-        say(state, 'Old Sailor', sailorLines(state));
+      if (held && held.id === 'letter') {
+        if (!f.letterShown) {
+          f.letterShown = true;
+          f.hasOil = true;
+          addItem(state, { id: 'oil', name: 'Lantern oil', blurb: "The sailor's oil, for a lamp that has been dry too long." });
+          playPickup();
+        }
+        openDialogue(state, 'Old Sailor', sailorLines(state));
+        return;
       }
-      break;
+      if (f.letterShown) {
+        openDialogue(state, 'Old Sailor', sailorLines(state));
+        return;
+      }
+      openDialogue(state, 'Old Sailor', sailorLines(state));
+      return;
     }
     case 'lamp': {
-      if (item === 'oil' && !state.lampOiled && state.doorUnlocked) {
-        state.lampOiled = true;
-        say(state, 'Mara', ['You pour the oil slow, the way Tomas taught you. The wick drinks it up, dark and ready.']);
-      } else if (item === 'matches' && state.lampOiled && !state.lampLit) {
-        lightTheLamp(state);
-      } else if (!state.doorUnlocked) {
-        say(state, 'Mara', ['The lamp room is high above, behind the locked door. The tower must be opened first.']);
-      } else if (!state.lampOiled) {
-        showToast(state, 'The lamp is dry. It needs oil first.');
-        say(state, 'Mara', ['The great lens is dark and dry as bone. Oil first — then fire.']);
-      } else if (state.lampLit) {
-        say(state, 'Mara', ['The beam turns slow and sure, painting the sea gold. The ferry will see it.']);
-      } else {
-        say(state, 'Mara', ['The lamp is oiled and waiting. Strike a match.']);
+      if (f.lampLit) {
+        say(state, 'The lamp burns bright, and its beam turns over the sea. Now the radio — call the ferry home.');
+        return;
       }
-      break;
+      if (held && held.id === 'oil') {
+        f.lampOiled = true;
+        playPickup();
+        say(state, 'You pour the oil into the lamp. It drinks it down. Now a match — one small flame for forty years of dark.');
+        return;
+      }
+      if (held && held.id === 'matches') {
+        if (!f.lampOiled) {
+          say(state, 'The lamp is dry as bone. A match alone will not light it — it needs oil first.');
+          return;
+        }
+        lightTheLamp(state);
+        return;
+      }
+      if (!f.lampOiled) {
+        say(state, 'The lamp room is dark, and the lamp is dry. It needs oil — and then a flame.');
+        return;
+      }
+      say(state, 'The lamp is oiled and waiting. Strike a match.');
+      return;
     }
     case 'radio': {
-      if (!state.radioHeard) state.radioHeard = true;
-      say(state, 'Radio', radioLines(state));
-      break;
+      if (f.radioCalled) {
+        say(state, 'The ferry Marisol is ten minutes out. The letter will reach the mainland tonight.');
+        return;
+      }
+      if (!f.lampLit) {
+        openDialogue(state, 'Radio', radioLines(state));
+        return;
+      }
+      f.radioCalled = true;
+      f.ferryHere = true;
+      playWin();
+      openDialogue(state, 'Radio', radioLines(state));
+      state.flags.won = true;
+      state.wonAt = Date.now();
+      return;
+    }
+    case 'gull': {
+      openDialogue(state, 'Gull', gullLines(state));
+      return;
     }
     case 'boat': {
-      say(state, 'Mara', boatLines());
-      break;
+      openDialogue(state, 'Rowboat', boatLines(state));
+      return;
     }
     default: {
-      showToast(state, 'Nothing happens.');
+      showToast(state, 'Nothing happens here.');
     }
   }
 }
 
-// The win: the lamp burns, the beam turns, the ferry answers on the radio.
+// The lamp catches: oil plus a struck match, the beam turns, the sea answers.
 export function lightTheLamp(state) {
-  state.lampLit = true;
-  state.ferryComing = true;
-  state.won = true;
-  state.winShown = true;
-  say(state, 'Mara', [
-    'The match catches. The lamp blooms — and the beam rolls out across the water like sunrise.',
-    'On the radio, faint and clear: "...ferry Marisol, we see your light. Ten minutes out."',
-    'The letter will reach the mainland tonight. Tomas kept the light. Now, so do you.',
-  ]);
+  state.flags.lampLit = true;
+  playWin();
+  say(state, 'The match catches. The lamp flares — and the beam turns over the sea for the first time in years.');
 }
 
-// Hint line for a wrong item on a hotspot, so a wrong try still teaches.
-export function wrongUseHint(state, hotspot) {
-  if (!state.selectedItem) return;
-  const hints = {
-    door: 'The key is brass, and it came from the tide.',
-    lamp: state.lampOiled ? 'The lamp is oiled — it wants fire now.' : 'A dry lamp wants oil, not that.',
-    chest: 'The chest opens by hand. Something inside is waiting.',
-  };
-  if (hints[hotspot.id]) showToast(state, hints[hotspot.id]);
+// How long Mara has been playing, as "Xm Ys" for the win panel.
+export function elapsedText(state) {
+  const end = state.wonAt || Date.now();
+  const seconds = Math.max(0, Math.round((end - state.startedAt) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
 }

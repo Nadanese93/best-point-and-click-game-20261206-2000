@@ -1,11 +1,9 @@
-// inventory.js — one job: the inventory strip. What Mara carries, which object
-// is selected, and how the strip is drawn and clicked. The strip always shows
-// at least the letter and the matches, so the cover screenshot always has its
-// two objects.
+// inventory.js — Mara's pack. One job: hold the objects, draw the strip at
+// the bottom of the screen, and let the player pick one up to use.
 
-import { PALETTE } from './config.js';
+import { CANVAS_W, CANVAS_H } from './config.js';
 
-export const STRIP = { x: 24, y: 636, w: 1232, h: 62, slot: 76, gap: 12 };
+export const STRIP = { x: 24, y: CANVAS_H - 92, w: CANVAS_W - 48, h: 68 };
 
 export function hasItem(state, id) {
   return state.inventory.some((item) => item.id === id);
@@ -15,153 +13,124 @@ export function addItem(state, item) {
   if (!hasItem(state, item.id)) state.inventory.push(item);
 }
 
+export function removeItem(state, id) {
+  state.inventory = state.inventory.filter((item) => item.id !== id);
+  if (state.selectedId === id) state.selectedId = null;
+}
+
+// Tap an item to select it; tap it again to put it down.
 export function selectItem(state, id) {
-  state.selectedItem = state.selectedItem === id ? null : id;
+  state.selectedId = state.selectedId === id ? null : id;
 }
 
 export function selectedItemObject(state) {
-  if (!state.selectedItem) return null;
-  return state.inventory.find((item) => item.id === state.selectedItem) || null;
-}
-
-// Which slot, if any, sits under a canvas point. -1 means the click missed.
-export function slotAt(x, y) {
-  const s = STRIP;
-  if (y < s.y || y > s.y + s.h) return -1;
-  const startX = s.x + 70; // the PACK label owns the strip's left end
-  const rel = x - startX;
-  if (rel < 0) return -1;
-  const slotW = s.slot + s.gap;
-  const index = Math.floor(rel / slotW);
-  if (index < 0 || rel - index * slotW > s.slot) return -1;
-  return index;
+  return state.inventory.find((item) => item.id === state.selectedId) || null;
 }
 
 export function slotRect(index) {
-  const s = STRIP;
-  return { x: s.x + 70 + index * (s.slot + s.gap), y: s.y + 8, w: s.slot, h: s.h - 16 };
+  return { x: STRIP.x + 92 + index * 62, y: STRIP.y + 10, w: 48, h: 48 };
 }
 
-// Draw one inventory object: a small painted icon per item id.
+export function slotAt(state, x, y) {
+  for (let i = 0; i < state.inventory.length; i++) {
+    const r = slotRect(i);
+    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return state.inventory[i];
+  }
+  return null;
+}
+
+// One small painted icon per object, drawn with canvas shapes only.
 export function drawItemIcon(ctx, id, x, y, size) {
-  const cx = x + size / 2;
-  const cy = y + size / 2;
+  const s = size;
   ctx.save();
-  ctx.lineWidth = 2.5;
+  ctx.translate(x, y);
   if (id === 'letter') {
-    ctx.fillStyle = '#f7ecd2';
-    ctx.strokeStyle = '#8a6a3c';
+    ctx.fillStyle = '#f7efdc';
+    ctx.fillRect(0, 0, s, s * 0.72);
+    ctx.strokeStyle = '#8a6a42';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(0, 0, s, s * 0.72);
     ctx.beginPath();
-    ctx.rect(x + size * 0.18, y + size * 0.22, size * 0.64, size * 0.56);
-    ctx.fill();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(s / 2, s * 0.4);
+    ctx.lineTo(s, 0);
     ctx.stroke();
-    ctx.strokeStyle = '#a03d2d';
+    ctx.fillStyle = '#b3402f';
     ctx.beginPath();
-    ctx.arc(cx, cy + size * 0.06, size * 0.11, 0, Math.PI * 2);
-    ctx.fillStyle = '#a03d2d';
+    ctx.arc(s * 0.72, s * 0.5, s * 0.13, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#5a4a3a';
-    ctx.beginPath();
-    ctx.moveTo(x + size * 0.3, y + size * 0.36);
-    ctx.lineTo(x + size * 0.7, y + size * 0.36);
-    ctx.moveTo(x + size * 0.3, y + size * 0.5);
-    ctx.lineTo(x + size * 0.62, y + size * 0.5);
-    ctx.stroke();
   } else if (id === 'matches') {
-    ctx.fillStyle = '#7a4a2a';
-    ctx.strokeStyle = '#4a2c18';
-    ctx.beginPath();
-    ctx.rect(x + size * 0.16, y + size * 0.3, size * 0.68, size * 0.42);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillStyle = '#c22f2f';
+    ctx.fillRect(0, s * 0.1, s * 0.7, s * 0.8);
+    ctx.fillStyle = '#f7efdc';
+    ctx.fillRect(s * 0.7, s * 0.1, s * 0.3, s * 0.8);
     ctx.fillStyle = '#ffd98a';
-    for (let i = 0; i < 3; i++) {
-      ctx.beginPath();
-      ctx.rect(x + size * (0.26 + i * 0.16), y + size * 0.38, size * 0.07, size * 0.26);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#ff5a3c';
-    ctx.beginPath();
-    ctx.arc(x + size * 0.3, y + size * 0.38, size * 0.05, 0, Math.PI * 2);
-    ctx.arc(x + size * 0.46, y + size * 0.38, size * 0.05, 0, Math.PI * 2);
-    ctx.arc(x + size * 0.62, y + size * 0.38, size * 0.05, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(s * 0.12, s * 0.22, s * 0.46, s * 0.1);
+    ctx.fillRect(s * 0.12, s * 0.42, s * 0.46, s * 0.1);
   } else if (id === 'key') {
-    ctx.strokeStyle = '#d8a83c';
-    ctx.fillStyle = '#e8c25e';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#d9a441';
+    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.arc(x + size * 0.34, cy, size * 0.17, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(s * 0.3, s * 0.42, s * 0.22, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(x + size * 0.48, cy);
-    ctx.lineTo(x + size * 0.86, cy);
-    ctx.moveTo(x + size * 0.74, cy);
-    ctx.lineTo(x + size * 0.74, cy + size * 0.14);
-    ctx.moveTo(x + size * 0.84, cy);
-    ctx.lineTo(x + size * 0.84, cy + size * 0.14);
+    ctx.moveTo(s * 0.48, s * 0.42);
+    ctx.lineTo(s * 0.95, s * 0.42);
+    ctx.moveTo(s * 0.8, s * 0.42);
+    ctx.lineTo(s * 0.8, s * 0.68);
+    ctx.moveTo(s * 0.95, s * 0.42);
+    ctx.lineTo(s * 0.95, s * 0.68);
     ctx.stroke();
   } else if (id === 'oil') {
-    ctx.fillStyle = '#3c6a4a';
-    ctx.strokeStyle = '#24402e';
+    ctx.fillStyle = '#33506e';
+    ctx.fillRect(s * 0.18, s * 0.3, s * 0.6, s * 0.55);
     ctx.beginPath();
-    ctx.roundRect(x + size * 0.24, y + size * 0.32, size * 0.52, size * 0.44, 6);
+    ctx.moveTo(s * 0.78, s * 0.35);
+    ctx.lineTo(s * 0.98, s * 0.15);
+    ctx.lineTo(s * 0.98, s * 0.35);
+    ctx.closePath();
     ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#8a5f3c';
-    ctx.fillRect(x + size * 0.42, y + size * 0.2, size * 0.16, size * 0.14);
-    ctx.strokeStyle = '#e8c25e';
-    ctx.beginPath();
-    ctx.moveTo(x + size * 0.32, y + size * 0.58);
-    ctx.lineTo(x + size * 0.68, y + size * 0.58);
-    ctx.stroke();
+    ctx.fillStyle = '#d9a441';
+    ctx.fillRect(s * 0.4, s * 0.12, s * 0.16, s * 0.2);
+    ctx.fillStyle = '#ffd98a';
+    ctx.fillRect(s * 0.3, s * 0.5, s * 0.36, s * 0.12);
   }
   ctx.restore();
 }
 
+// The strip itself: a PACK label, one slot per object, and the hint line.
 export function drawInventoryStrip(ctx, state) {
-  const s = STRIP;
   ctx.save();
-  ctx.fillStyle = PALETTE.uiPanel;
-  ctx.strokeStyle = PALETTE.uiEdge;
+  ctx.fillStyle = 'rgba(20, 16, 12, 0.72)';
+  ctx.fillRect(STRIP.x, STRIP.y, STRIP.w, STRIP.h);
+  ctx.strokeStyle = '#d9a441';
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(s.x, s.y, s.w, s.h, 10);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = PALETTE.uiMuted;
-  ctx.font = 'bold 13px Georgia, serif';
+  ctx.strokeRect(STRIP.x, STRIP.y, STRIP.w, STRIP.h);
+  ctx.fillStyle = '#f7efdc';
+  ctx.font = 'bold 15px Georgia, serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('PACK', s.x + 14, s.y + s.h / 2);
-
+  ctx.fillText('PACK', STRIP.x + 16, STRIP.y + STRIP.h / 2);
   state.inventory.forEach((item, i) => {
     const r = slotRect(i);
-    const selected = state.selectedItem === item.id;
-    ctx.fillStyle = selected ? 'rgba(255, 217, 138, 0.28)' : 'rgba(255, 255, 255, 0.07)';
-    ctx.strokeStyle = selected ? PALETTE.accent : 'rgba(232, 201, 138, 0.45)';
-    ctx.lineWidth = selected ? 3 : 1.5;
-    ctx.beginPath();
-    ctx.roundRect(r.x, r.y, r.w, r.h, 8);
-    ctx.fill();
-    ctx.stroke();
-    drawItemIcon(ctx, item.id, r.x + 4, r.y + 4, r.w - 8);
+    const selected = state.selectedId === item.id;
+    ctx.fillStyle = selected ? '#d9a441' : '#3a2f22';
+    ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+    ctx.fillStyle = '#f7efdc';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    drawItemIcon(ctx, item.id, r.x + 6, r.y + 6, 36);
+    if (selected) {
+      ctx.strokeStyle = '#ffd98a';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+    }
   });
-
-  // The selected object's name and blurb, or a hint when nothing is selected.
-  const sel = selectedItemObject(state);
-  ctx.fillStyle = PALETTE.uiText;
-  ctx.font = '15px Georgia, serif';
-  ctx.textAlign = 'left';
-  const labelX = s.x + 70 + state.inventory.length * (s.slot + s.gap) + 8;
-  if (sel) {
-    ctx.fillText(sel.name + ' — ' + sel.blurb, labelX, s.y + s.h / 2);
-  } else {
-    ctx.fillStyle = PALETTE.uiMuted;
-    ctx.font = 'italic 14px Georgia, serif';
-    ctx.fillText('Click an object, then click where to use it.  Tab cycles hotspots, R restarts.', labelX, s.y + s.h / 2);
-  }
+  const hint = state.selectedId
+    ? `${selectedItemObject(state).name} — ${selectedItemObject(state).blurb} Click where to use it.`
+    : 'Click an object, then click where to use it. Tab cycles hotspots, R restarts.';
+  ctx.fillStyle = '#d9c9a8';
+  ctx.font = '13px Georgia, serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(hint, STRIP.x + STRIP.w - 14, STRIP.y + STRIP.h / 2);
   ctx.restore();
 }

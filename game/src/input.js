@@ -1,13 +1,16 @@
-// input.js — one job: turn mouse and keyboard into game actions. Hover shows
-// the cursor and the label; a click walks Mara to the hotspot and uses it on
-// arrival, so walking and using answer at once and never leave the player waiting.
+// input.js — mouse, touch and keyboard. One job: turn a click on the canvas
+// into Mara walking somewhere and using something, and let the keyboard do
+// the same. Walking is the feel: Mara goes to the hotspot first, and only
+// then does the hotspot answer.
 
+import { WALK_SPEED_PX_PER_SEC, HOVER_GLOW_MS } from './config.js';
 import { hotspotAt, visibleHotspots } from './world.js';
-import { slotAt } from './inventory.js';
-import { activateHotspot, wrongUseHint } from './puzzles.js';
-import { advanceDialogue, currentLine } from './dialog.js';
-import { WALK_SPEED_PX_PER_SEC } from './config.js';
+import { slotAt, selectItem } from './inventory.js';
+import { activateHotspot, showToast } from './puzzles.js';
+import { advanceDialogue } from './dialog.js';
+import { playClick } from './sfx.js';
 
+// A mouse or touch point in page pixels becomes a canvas point.
 export function toCanvasCoords(canvas, clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const scaleX = canvas.width / rect.width;
@@ -15,141 +18,131 @@ export function toCanvasCoords(canvas, clientX, clientY) {
   return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
 }
 
-// Advance Mara's walk by dt seconds. Returns the hotspot she arrived at, or null.
-export function stepWalk(state, dt, onArrive) {
-  if (state.walkTargetX === null) return;
-  const dx = state.walkTargetX - state.maraX;
-  const step = WALK_SPEED_PX_PER_SEC * dt;
-  state.walkBob += dt * 10;
-  if (Math.abs(dx) <= step) {
-    state.maraX = state.walkTargetX;
-    state.walkTargetX = null;
-    state.walkBob = 0;
-    const target = state.pendingHotspot;
-    state.pendingHotspot = null;
-    if (target && onArrive) onArrive(target);
-  } else {
-    state.maraX += Math.sign(dx) * step;
-    state.facing = Math.sign(dx);
+// One walking step: move Mara toward her target. Returns true while she is
+// still walking; the moment she arrives, the pending hotspot activates.
+export function stepWalk(state, dtSeconds) {
+  if (state.walkTargetX === null) {
+    state.walking = false;
+    return false;
   }
+  const dx = state.walkTargetX - state.maraX;
+  const dy = state.walkTargetY - state.maraY;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  const step = WALK_SPEED_PX_PER_SEC * dtSeconds;
+  if (dist <= step) {
+    state.maraX = state.walkTargetX;
+    state.maraY = state.walkTargetY;
+    state.walkTargetX = null;
+    state.walkTargetY = null;
+    state.walking = false;
+    const spot = state.pendingHotspot;
+    state.pendingHotspot = null;
+    if (spot) activateHotspot(state, spot);
+    return false;
+  }
+  state.maraX += (dx / dist) * step;
+  state.maraY += (dy / dist) * step;
+  state.facing = dx >= 0 ? 1 : -1;
+  state.walkBob += dtSeconds * 9;
+  state.walking = true;
+  return true;
 }
 
-export function attachInput(canvas, state, hooks) {
-  const { onRestart } = hooks;
+// Send Mara walking to a hotspot; she uses it when she gets there.
+export function walkToHotspot(state, spot) {
+  if (Math.abs(state.maraX - spot.walkX) < 6 && Math.abs(state.maraY - spot.walkY) < 6) {
+    activateHotspot(state, spot);
+    return;
+  }
+  state.walkTargetX = spot.walkX;
+  state.walkTargetY = spot.walkY;
+  state.pendingHotspot = spot;
+  state.walking = true;
+  state.walks += 1;
+  playClick();
+}
 
-  function updateHover(clientX, clientY) {
-    const { x, y } = toCanvasCoords(canvas, clientX, clientY);
-    const h = hotspotAt(state, x, y);
-    state.hoverHotspot = h;
-    state.hoverX = x;
-    state.hoverY = y;
-    canvas.style.cursor = h ? 'pointer' : 'default';
+// Wire mouse, touch and keyboard to the canvas. `onRestart` is called for R
+// and for the win panel's Play again button region (handled by main.js).
+export function attachInput(canvas, state, onRestart) {
+  let hoverAt = 0;
+
+  function pickSpot(x, y) {
+    return hotspotAt(state, x, y);
   }
 
-  canvas.addEventListener('mousemove', (e) => updateHover(e.clientX, e.clientY));
-
-  canvas.addEventListener('click', (e) => {
-    const { x, y } = toCanvasCoords(canvas, e.clientX, e.clientY);
+  canvas.addEventListener('click', (event) => {
+    const { x, y } = toCanvasCoords(canvas, event.clientX, event.clientY);
     state.clicks += 1;
-
-    // A dialogue line is open: clicking advances it instead of walking.
-    if (currentLine(state)) {
+    if (state.dialogue) {
       advanceDialogue(state);
+      playClick();
       return;
     }
-
-    // Win overlay is showing (no dialogue left): the Play again button.
-    if (state.won && !currentLine(state)) {
-      if (x >= 550 && x <= 730 && y >= 446 && y <= 490) {
-        onRestart();
-        return;
-      }
-      return; // clicks elsewhere on the overlay do nothing
+    if (state.flags.won) {
+      // The win panel's Play again button.
+      if (x >= 540 && x <= 740 && y >= 520 && y <= 566) onRestart();
+      return;
     }
-
-    // Restart button (top-right corner).
-    if (x >= 1120 && x <= 1256 && y >= 16 && y <= 52) {
+    const slot = slotAt(state, x, y);
+    if (slot) {
+      selectItem(state, slot.id);
+      playClick();
+      return;
+    }
+    // The Restart button in the title bar.
+    if (x >= 1150 && x <= 1262 && y >= 7 && y <= 33) {
       onRestart();
       return;
     }
-
-    // Inventory strip: select (or deselect) an object.
-    const slot = slotAt(x, y);
-    if (slot >= 0 && slot < state.inventory.length) {
-      const item = state.inventory[slot];
-      state.selectedItem = state.selectedItem === item.id ? null : item.id;
+    const spot = pickSpot(x, y);
+    if (spot) {
+      walkToHotspot(state, spot);
       return;
     }
-
-    // Hotspot: walk there, then use it.
-    const h = hotspotAt(state, x, y);
-    if (h) {
-      if (state.selectedItem) wrongUseHint(state, h);
-      state.moves += 1;
-      state.pendingHotspot = h;
-      state.walkTargetX = h.walkToX;
-      state.maraY = h.walkToY;
-      if (Math.abs(state.maraX - h.walkToX) < 4) {
-        state.walkTargetX = null;
-        state.pendingHotspot = null;
-        activateHotspot(state, h);
-      }
-      return;
-    }
-
-    // Bare ground: walk there, no action.
-    state.pendingHotspot = null;
-    state.walkTargetX = Math.max(80, Math.min(1200, x));
-    state.maraY = 560;
+    showToast(state, 'Mara looks at the dusk and keeps walking.');
   });
 
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'r' || e.key === 'R') {
+  canvas.addEventListener('mousemove', (event) => {
+    const { x, y } = toCanvasCoords(canvas, event.clientX, event.clientY);
+    const spot = pickSpot(x, y);
+    state.hoverId = spot ? spot.id : null;
+    if (spot) hoverAt = Date.now();
+    canvas.style.cursor = spot || slotAt(state, x, y) ? 'pointer' : 'default';
+    state.hoverGlowUntil = hoverAt + HOVER_GLOW_MS;
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    state.hoverId = null;
+    canvas.style.cursor = 'default';
+  });
+
+  canvas.addEventListener('keydown', (event) => {
+    if (event.key === 'r' || event.key === 'R') {
       onRestart();
+      event.preventDefault();
       return;
     }
-    if (e.key === 'Escape') {
-      if (currentLine(state)) advanceDialogue(state);
-      state.selectedItem = null;
+    if (event.key === 'Tab') {
+      const spots = visibleHotspots(state);
+      if (spots.length === 0) return;
+      const current = spots.findIndex((s) => s.id === state.focusId);
+      const next = spots[(current + 1) % spots.length];
+      state.focusId = next.id;
+      state.hoverId = next.id;
+      event.preventDefault();
       return;
     }
-    if (e.key === ' ' || e.key === 'Enter') {
-      if (currentLine(state)) {
-        advanceDialogue(state);
-        e.preventDefault();
-        return;
+    if ((event.key === 'Enter' || event.key === ' ') && state.focusId) {
+      const spot = visibleHotspots(state).find((s) => s.id === state.focusId);
+      if (spot) {
+        state.clicks += 1;
+        walkToHotspot(state, spot);
       }
-      if (e.key === 'Enter' && state.focusIndex >= 0) {
-        const list = visibleHotspots(state);
-        const h = list[state.focusIndex % list.length];
-        if (h) {
-          state.pendingHotspot = h;
-          state.walkTargetX = h.walkToX;
-          state.maraY = h.walkToY;
-          if (Math.abs(state.maraX - h.walkToX) < 4) {
-            state.walkTargetX = null;
-            state.pendingHotspot = null;
-            activateHotspot(state, h);
-          }
-        }
-        e.preventDefault();
-      }
-      return;
-    }
-    if (e.key === 'Tab') {
-      const list = visibleHotspots(state);
-      if (list.length === 0) return;
-      state.focusIndex = (state.focusIndex + (e.shiftKey ? -1 : 1) + list.length) % list.length;
-      state.hoverHotspot = list[state.focusIndex];
-      e.preventDefault();
-      return;
-    }
-    if (e.key >= '1' && e.key <= '9') {
-      const i = Number(e.key) - 1;
-      if (i < state.inventory.length) {
-        const item = state.inventory[i];
-        state.selectedItem = state.selectedItem === item.id ? null : item.id;
-      }
+      event.preventDefault();
     }
   });
+
+  // The canvas must be focusable for the keyboard to reach it.
+  canvas.tabIndex = 0;
 }

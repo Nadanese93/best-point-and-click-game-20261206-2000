@@ -1,50 +1,56 @@
-// sfx.js — one job: tiny sounds with no audio files. A WebAudio oscillator
-// plays a short blip, so the game needs no network and no assets for sound.
-// Silence is a valid answer too: every call is guarded.
+// sfx.js — every sound in the game, made with WebAudio tones only. One job:
+// small musical blips, no audio files, no network. Audio starts on the first
+// player gesture, as browsers require.
 
 let audioCtx = null;
 
 function ctx() {
-  if (audioCtx) return audioCtx;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    audioCtx = new AC();
-    return audioCtx;
-  } catch {
-    return null;
+  if (!audioCtx) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+    } catch {
+      audioCtx = null;
+    }
   }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
 }
 
-export function playTone(freq, durMs, type = 'sine', gain = 0.05) {
+// One sine tone: frequency, seconds, and how loud.
+export function playTone(freq, seconds, volume) {
   const ac = ctx();
   if (!ac) return;
   try {
-    if (ac.state === 'suspended') void ac.resume();
     const osc = ac.createOscillator();
-    const g = ac.createGain();
-    osc.type = type;
+    const gain = ac.createGain();
+    osc.type = 'sine';
     osc.frequency.value = freq;
-    g.gain.setValueAtTime(gain, ac.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + durMs / 1000);
-    osc.connect(g);
-    g.connect(ac.destination);
+    gain.gain.setValueAtTime(volume || 0.08, ac.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + seconds);
+    osc.connect(gain);
+    gain.connect(ac.destination);
     osc.start();
-    osc.stop(ac.currentTime + durMs / 1000);
+    osc.stop(ac.currentTime + seconds);
   } catch {
-    // Sound is garnish; a failure here must never break the game.
+    // Sound is garnish; a silent game is still a game.
   }
 }
 
+// A short click for footsteps and taps.
 export function playClick() {
-  playTone(660, 70, 'triangle', 0.04);
+  playTone(660, 0.07, 0.05);
 }
 
+// A bright two-note chime for picking something up.
 export function playPickup() {
-  playTone(523, 90, 'sine', 0.05);
-  setTimeout(() => playTone(784, 120, 'sine', 0.05), 90);
+  playTone(523, 0.12, 0.08);
+  window.setTimeout(() => playTone(784, 0.16, 0.08), 90);
 }
 
+// A rising three-note arpeggio for the lamp lighting and the win.
 export function playWin() {
-  [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => playTone(f, 220, 'sine', 0.06), i * 130));
+  playTone(523, 0.18, 0.09);
+  window.setTimeout(() => playTone(659, 0.18, 0.09), 130);
+  window.setTimeout(() => playTone(880, 0.32, 0.1), 260);
 }

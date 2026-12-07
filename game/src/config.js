@@ -1,44 +1,51 @@
-// config.js — one job: every tunable constant for "The Lighthouse Keeper's Last Letter".
-// Palette, canvas size, walk speed and the staging hooks for screenshots live here
-// so no other file hard-codes a number that belongs to the game's look.
+// config.js — the fixed numbers for The Lighthouse Keeper's Last Letter.
+// One job: every tunable constant lives here so the other modules read it
+// instead of inventing their own magic numbers.
 
 export const CANVAS_W = 1280;
 export const CANVAS_H = 720;
 
-// Sunset palette: warm painterly dusk over a cold sea.
+// Mara walks across the beach at this speed; walking is the game's feel,
+// so the number is slow enough to read as a walk, fast enough to never bore.
+export const WALK_SPEED_PX_PER_SEC = 170;
+
+// How long a hotspot's hover ring stays bright after the mouse leaves it.
+export const HOVER_GLOW_MS = 260;
+
+// Dusk palette for Gull Rock: a low sun, a dark sea, a white tower.
 export const PALETTE = {
-  skyTop: '#2e2a55',
-  skyMid: '#b85c6e',
-  skyLow: '#f2a35e',
+  skyTop: '#2b3a6e',
+  skyMid: '#7a5a8e',
+  skyLow: '#e8915a',
   sunCore: '#ffd98a',
-  sunHalo: '#ff9e5e',
-  seaDeep: '#274b63',
-  seaShallow: '#4d7d8a',
-  seaGlint: '#ffc978',
-  sand: '#c99a68',
-  rockDark: '#4a3f4d',
-  rockLight: '#7a5f66',
-  grass: '#5d7048',
-  cottageWall: '#e8d3a8',
-  cottageRoof: '#8a4a3c',
-  towerWhite: '#f3e6c8',
-  towerBand: '#a03d2d',
-  towerTop: '#2f2a33',
-  woodDark: '#5a3a28',
-  woodLight: '#8a5f3c',
-  uiPanel: 'rgba(28, 20, 38, 0.88)',
-  uiEdge: '#e8c98a',
-  uiText: '#fdf3d8',
-  uiMuted: '#d8b98a',
-  accent: '#ffd98a',
+  sunGlow: '#ff9e57',
+  seaFar: '#3d5a80',
+  seaNear: '#274060',
+  sandWet: '#8a6f4d',
+  sandDry: '#c2a878',
+  grass: '#5d7a4a',
+  towerWhite: '#f4ede0',
+  towerRed: '#b3402f',
+  roofSlate: '#4a4a58',
+  cottageWall: '#e8d9b8',
+  windowLit: '#ffcf6e',
+  woodDark: '#5a3d24',
+  woodLight: '#8a6a42',
+  maraDress: '#c22f2f',
+  maraHair: '#2e2118',
+  maraSkin: '#f2c9a0',
+  sailorCoat: '#33506e',
+  gullWhite: '#f8f8f2',
+  ink: '#1d1a16',
+  paper: '#f7efdc',
+  gold: '#d9a441',
 };
 
-export const WALK_SPEED_PX_PER_SEC = 420;
-export const HOVER_GLOW_MS = 900;
-
-// Staging hook for screenshots: ?shot=cover|dialogue|puzzle|ending
-// stages a real game state through the same code path as play.
+// Screenshot stages, picked by ?shot= in the page URL. The playtest harness
+// and the screenshot run use these; a normal player never sees them.
 export function shotStage() {
   const params = new URLSearchParams(window.location.search);
-  return params.get('shot') || '';
+  const shot = params.get('shot');
+  if (shot === 'cover' || shot === 'dialogue' || shot === 'puzzle' || shot === 'ending') return shot;
+  return null;
 }
